@@ -1,5 +1,6 @@
 """Tests for config parsing, validation, and generation."""
 
+import os
 import subprocess
 from pathlib import Path
 from textwrap import dedent
@@ -19,6 +20,16 @@ from thunder_forge.cluster.config import (
     parse_cluster_config,
     resolve_build_info,
 )
+
+# GitHub runners have no usable git identity (no user.name, empty passwd gecos), so a temp-repo
+# commit carries one explicitly. Env beats config, so this also survives a host that sets an empty
+# GIT_AUTHOR_NAME.
+_IDENTITY_ENV = {
+    "GIT_AUTHOR_NAME": "Test",
+    "GIT_COMMITTER_NAME": "Test",
+    "GIT_AUTHOR_EMAIL": "test@example.invalid",
+    "GIT_COMMITTER_EMAIL": "test@example.invalid",
+}
 
 
 @pytest.fixture()
@@ -942,7 +953,11 @@ def test_resolve_build_info_ignores_a_git_environment_pointing_elsewhere(tmp_pat
     other = tmp_path / "other"
     other.mkdir()
     subprocess.run(["git", "init", "-q", str(other)], check=True)
-    subprocess.run(["git", "-C", str(other), "commit", "-q", "--allow-empty", "-m", "x"], check=True)
+    subprocess.run(
+        ["git", "-C", str(other), "commit", "-q", "--allow-empty", "-m", "x"],
+        env={**os.environ, **_IDENTITY_ENV},
+        check=True,
+    )
     monkeypatch.setenv("GIT_DIR", str(other / ".git"))
 
     info = resolve_build_info(Path(__file__).resolve().parent.parent)
@@ -958,7 +973,9 @@ def test_resolve_build_info_does_not_borrow_the_enclosing_repository(tmp_path: P
     deployed.mkdir(parents=True)
     subprocess.run(["git", "init", "-q", str(tmp_path / "outer")], check=True)
     subprocess.run(
-        ["git", "-C", str(tmp_path / "outer"), "commit", "-q", "--allow-empty", "-m", "x"], check=True
+        ["git", "-C", str(tmp_path / "outer"), "commit", "-q", "--allow-empty", "-m", "x"],
+        env={**os.environ, **_IDENTITY_ENV},
+        check=True,
     )
 
     info = resolve_build_info(deployed)
