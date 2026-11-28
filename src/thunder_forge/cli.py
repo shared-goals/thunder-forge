@@ -45,7 +45,7 @@ from thunder_forge.cluster.bootstrap import (
     ensure_olla_binary,
     write_generated_olla_config,
 )
-from thunder_forge.cluster.config import ClusterConfig, Node, NodeRole, NodeRuntime, ServiceConfig
+from thunder_forge.cluster.config import ClusterConfig, Node, NodeRole, NodeRuntime, ServiceConfig, resolve_build_info
 from thunder_forge.cluster.edge import (
     EDGE_USER_PREFIX,
     USAGE_TOKEN_ENV,
@@ -2288,10 +2288,22 @@ def _print_cluster_status_rich(payload: dict[str, object], *, console: Console) 
         console.print(model_table)
         console.print()
 
+
+def _build_line(build: object) -> str:
+    """The one spelling of the build line, shared by serve and by `cluster status`."""
+    values = build if isinstance(build, dict) else {}
+    return (
+        f"build: version={values.get('version', 'unknown')}"
+        f" commit={values.get('commit', 'unknown')}"
+        f" dirty={values.get('dirty', 'unknown')}"
+    )
+
+
 def _print_cluster_status_payload(
     payload: dict[str, object], *, config: ClusterConfig, plain: bool = False
 ) -> None:
     if not plain and sys.stdout.isatty():
+        typer.echo(_build_line(payload.get("build")))
         _print_cluster_status_rich(payload, console=Console())
         return
     view = _status_view(payload)
@@ -2299,6 +2311,7 @@ def _print_cluster_status_payload(
     gateway = payload.get("gateway")
     typer.echo("Thunder Forge cluster status")
     typer.echo(f"target: {payload.get('target', 'all')}")
+    typer.echo(_build_line(payload.get("build")))
     typer.echo("")
     typer.echo("summary:")
     typer.echo(f"  nodes: {view['healthy_count']}/{len(view['inference_nodes'])} healthy")
@@ -3964,6 +3977,7 @@ def edge_serve(
 
     client_ids = sorted({client.client_id for client in clients_by_key.values()})
     usage_admin_token = os.environ.get(USAGE_TOKEN_ENV, "").strip() or None
+    build_info = resolve_build_info(repo_root)
 
     edge_proxy_config = EdgeProxyConfig(
         olla_base_url=resolved_olla_base_url,
@@ -3975,6 +3989,7 @@ def edge_serve(
         usage_admin_token=usage_admin_token,
         usage_access_log_path=access_log_path,
         usage_node_metrics_path=metrics_path,
+        build=build_info,
         inspector=EdgeInspectorConfig(
             enabled=cluster_config.services.edge_inspector_enabled,
             output_dir=(
@@ -3985,6 +4000,7 @@ def edge_serve(
         ),
     )
     typer.echo(f"serving_edge: http://{host}:{resolved_port}")
+    typer.echo(_build_line(build_info))
     typer.echo(f"olla_base_url: {resolved_olla_base_url}")
     typer.echo(f"clients: {', '.join(client_ids)}")
     typer.echo(f"api_key_count: {len(clients_by_key)}")
