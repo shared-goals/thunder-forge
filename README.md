@@ -6,6 +6,56 @@ CLI for managing a self-hosted MLX inference cluster with oMLX serving and Olla 
 
 Thunder Forge is part of the [Shared Goals](https://github.com/shared-goals/) platform: private, self-hosted AI infrastructure for working with personal and collective goals without sending sensitive data to cloud APIs.
 
+## Start Here
+
+Three recipes cover daily operation. Everything below is reference for when you need detail.
+
+```bash
+# Start: is the cluster alive, end to end?
+make status          # nodes, models, build running on the edge
+make smoke           # full path: client -> edge -> Olla -> nodes
+make restart         # restart daemons after config changes
+```
+
+```bash
+# Configure: one cluster file, one secrets file, one generated file
+cp tfconfig.example.yaml tfconfig.yaml   # the only file you edit for topology/models
+# .env holds secrets only: TF_USER_<NAME> per client, TF_EDGE_ADMIN_TOKEN for /usage
+uv run thunder-forge generate-olla-config  # regenerate after tfconfig changes
+make edge-keys EDGE_CLIENTS="alice bob"    # mint client API keys
+```
+
+```bash
+# Monitor: dashboard, reports, alerts
+# https://<edge>/usage — dashboard in a browser (paste TF_EDGE_ADMIN_TOKEN once)
+make usage ARG=today        # text summary of the day
+make usage-check ARG=1h     # exit 1 on failure-rate breach (cron-ready)
+make usage-trim             # operator-only log retention
+```
+
+New host? Follow [Quickstart](#quickstart) once (SSH, bootstrap, first smoke).
+
+## Contents
+
+- [Architecture](#architecture)
+- [Upstream-First Goal](#upstream-first-goal)
+- [Shared Goals Vision](#shared-goals-vision)
+- [Prerequisites](#prerequisites)
+- [Quickstart](#quickstart)
+- [Service Management](#service-management)
+- [Local Config](#local-config)
+- [Service Ports](#service-ports)
+- [Runtime Management](#runtime-management)
+- [Config](#config)
+- [Topology and Rollout](#topology-and-rollout)
+- [Roles](#roles)
+- [Edge Users](#edge-users)
+- [Daily Usage Reporting](#daily-usage-reporting)
+- [Similar Repo Landscape](#similar-repo-landscape-ollaomlxmac-cluster)
+- [Reuse Plan and Roadmap](#reuse-plan-and-roadmap)
+- [Model Selection](#model-selection)
+- [Testing](#testing)
+
 ## Architecture
 
 ```
