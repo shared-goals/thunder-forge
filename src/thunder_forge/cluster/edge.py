@@ -1084,14 +1084,24 @@ def _resolve_status_targets(
     return gateway_names, cache_names, inference_names
 
 
-def build_edge_status_payload(*, config: EdgeProxyConfig, target: str | None = None) -> dict[str, object]:
+def build_edge_status_payload(
+    *, config: EdgeProxyConfig, target: str | None = None, detail: bool = True
+) -> dict[str, object]:
+    """Build the status payload. `detail=False` skips the probes only a full view needs.
+
+    An anonymous caller gets liveness, so it pays for neither the SSH `sw_vers` calls nor the
+    upstream release lookups; the fields those fill read "unknown" instead.
+    """
     if config.cluster_config is None:
         raise ValueError("edge status requires cluster_config")
 
     cluster_config = config.cluster_config
     gateway_names, cache_names, inference_names = _resolve_status_targets(cluster_config, target)
-    latest_olla = _latest_olla_release_version(timeout=min(config.status_timeout, 5.0))
-    latest_omlx = _latest_omlx_release_version(timeout=min(config.status_timeout, 5.0))
+    if detail:
+        latest_olla = _latest_olla_release_version(timeout=min(config.status_timeout, 5.0))
+        latest_omlx = _latest_omlx_release_version(timeout=min(config.status_timeout, 5.0))
+    else:
+        latest_olla = latest_omlx = ""
 
     gateway_payload: dict[str, object] | None = None
     if gateway_names:
@@ -1117,7 +1127,11 @@ def build_edge_status_payload(*, config: EdgeProxyConfig, target: str | None = N
         {
             "name": node_id,
             "host": cluster_config.nodes[node_id].host,
-            "macos_version": _macos_version(cluster_config.nodes[node_id], timeout=config.status_timeout),
+            "macos_version": (
+                _macos_version(cluster_config.nodes[node_id], timeout=config.status_timeout)
+                if detail
+                else "unknown"
+            ),
         }
         for node_id in cache_names
     ]
@@ -1178,7 +1192,9 @@ def build_edge_status_payload(*, config: EdgeProxyConfig, target: str | None = N
                 "health": "ok" if result.health_ok else "fail",
                 "models": "ok" if result.models_ok else "fail",
                 "omlx_version": omlx_version,
-                "macos_version": _macos_version(runtime_node, timeout=config.status_timeout),
+                "macos_version": (
+                    _macos_version(runtime_node, timeout=config.status_timeout) if detail else "unknown"
+                ),
                 "served_models": served_models,
                 "hot_loaded_models": hot_loaded_models,
                 "model_statuses": model_statuses,
@@ -1221,6 +1237,9 @@ def build_edge_status_payload(*, config: EdgeProxyConfig, target: str | None = N
         )
     elif unknown_count:
         omlx_upgrade_hint = "check (unknown versions present)"
+    elif not detail:
+        # The release lookup was skipped for this caller, so alignment is not a fact here.
+        omlx_upgrade_hint = "unknown (release lookup skipped)"
     else:
         omlx_upgrade_hint = "no (versions aligned)"
 
@@ -1274,6 +1293,56 @@ def build_edge_status_payload(*, config: EdgeProxyConfig, target: str | None = N
         },
         "active_edge_requests": _active_request_payload(config),
     }
+
+
+STATUS_PUBLIC_NODE_KEYS = (
+    "name",
+    "health",
+    "models",
+    "olla_version",
+    "latest_olla_version",
+    "upgrade",
+    "omlx_version",
+    "macos_version",
+    "served_models",
+)
+
+# The summary carries live load and memory turnover beside the readiness verdict; an anonymous
+# caller gets the readiness inputs and nothing that describes what the cluster is doing right now.
+STATUS_PUBLIC_SUMMARY_KEYS = (
+    "inference_total",
+    "inference_healthy",
+    "loaded_models",
+    "readiness",
+    "latest_omlx_version",
+    "omlx_upgrade_hint",
+)
+
+
+def public_status_payload(payload: dict[str, object]) -> dict[str, object]:
+    """Reduce a status payload to what an anonymous liveness/version check needs.
+
+    Anonymous callers must not learn which clients are generating against which
+    alias, the cluster's model memory layout and access times, node hosts, admin
+    URLs or per-node probe errors; the full payload needs the admin bearer token.
+    """
+    public = {key: payload[key] for key in ("ok", "target", "build") if key in payload}
+    summary = payload.get("summary")
+    if isinstance(summary, dict):
+        public["summary"] = {
+            key: value for key, value in summary.items() if key in STATUS_PUBLIC_SUMMARY_KEYS
+        }
+    for role in ("gateway", "cache", "inference"):
+        nodes = payload.get(role)
+        if isinstance(nodes, dict):
+            public[role] = {key: value for key, value in nodes.items() if key in STATUS_PUBLIC_NODE_KEYS}
+        elif isinstance(nodes, list):
+            public[role] = [
+                {key: value for key, value in node.items() if key in STATUS_PUBLIC_NODE_KEYS}
+                for node in nodes
+                if isinstance(node, dict)
+            ]
+    return public
 
 
 def edge_models_payload(model_catalog: list[EdgeModelCatalogEntry]) -> dict[str, object]:
@@ -1745,12 +1814,19 @@ def serve_edge_proxy(*, host: str, port: int, config: EdgeProxyConfig) -> None:
                 if self.command != "GET":
                     self._send_edge_response(_json_response(405, {"error": "method_not_allowed"}))
                     return
+                # Same admin bearer token as /usage*: it unlocks the full detail and
+                # never turns /status into an error, so liveness monitoring stays anonymous.
+                authorized = usage_request_authorized(config, dict(self.headers.items()))
                 try:
                     target = parse_qs(urlsplit(self.path).query).get("target", [""])[0].strip() or None
-                    payload = build_edge_status_payload(config=config, target=target)
+                    payload = build_edge_status_payload(config=config, target=target, detail=authorized)
                 except (ValueError, RuntimeError, httpx.HTTPError, OSError) as exc:
-                    self._send_edge_response(_json_response(503, {"error": f"status_unavailable: {exc}"}))
+                    # The failure text names hosts and ports, so it is detail, not liveness.
+                    detail = f"status_unavailable: {exc}" if authorized else "status_unavailable"
+                    self._send_edge_response(_json_response(503, {"error": detail}))
                     return
+                if not authorized:
+                    payload = public_status_payload(payload)
                 status_code = 200 if payload.get("ok") else 503
                 self._send_edge_response(_json_response(status_code, payload))
                 return

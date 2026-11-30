@@ -20,7 +20,7 @@ Thunder Forge is the control plane for a private inference cluster, not a librar
 ## Status Endpoints
 
 - `/health` and `/status` stay anonymously accessible during pre-MVP, and an anonymous answer covers liveness only: node health, readiness and the gateway and runtime versions.
-- Everything past liveness needs `Authorization: Bearer $TF_EDGE_ADMIN_TOKEN`. An anonymous response carrying live request identities or client ids, node hosts and admin URLs, model memory or which model is loaded, probe errors or token-like material is a defect to fix, not a permission: keep the anonymous payload an allowlist of named keys, never a copy with fields deleted.
+- Everything past liveness needs `Authorization: Bearer $TF_EDGE_ADMIN_TOKEN`, which `cluster status` sends when the repo `.env` holds one. An anonymous response carrying live request identities or client ids, node hosts and admin URLs, model memory or which model is loaded, probe errors or token-like material is a defect to fix, not a permission: keep the anonymous payload an allowlist of named keys, never a copy with fields deleted.
 - Treat CLI status as an HTTP consumer of edge status APIs, not a secondary status implementation.
 - Usage endpoints (`/usage`, `/usage/report`, `/usage/events`) are disabled (404) until `TF_EDGE_ADMIN_TOKEN` is set, then the page is anonymous while data paths require the bearer token; client API keys (`TF_USER_*`) authorize inference only, never usage.
 

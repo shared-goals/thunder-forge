@@ -341,6 +341,38 @@ anonymously - it carries no data and a browser navigation cannot send an `Author
 `/usage/report` and `/usage/events` require `Authorization: Bearer <token>` (never a query token, which would
 leak into proxy logs) and answer `401` without it.
 
+### Status Endpoint
+
+`GET /health` and `GET /status` stay anonymous. An anonymous `GET /status` is a liveness/version check:
+
+- `ok`, `target`, `build` (version, commit, dirty — see below)
+- `summary` with `inference_total`, `inference_healthy`, `loaded_models`, `readiness`,
+  `latest_omlx_version` and `omlx_upgrade_hint`. A count, not a list: `loaded_models` is how many
+  models are loaded across the cluster, and `loading_models` is not published. The load itself is
+  still observable: `readiness` reads `partial` while a model loads, which is the signal a poller
+  wants, and a bare count gave it nothing more
+- per node `name`, `health`, `models`, `omlx_version`, `macos_version` and `served_models`; the
+  gateway keeps `name`, `olla_version`, `latest_olla_version` and `upgrade`; cache nodes keep `name`
+  and `macos_version`. No per-node model list: `hot_loaded_models` is ordered by `last_access`, so
+  it would carry alias-level activity
+
+An anonymous request also skips the probes only the full view needs: no SSH `sw_vers` per node and
+no upstream release lookups, so `macos_version`, `latest_olla_version`, `upgrade` and
+`summary.omlx_upgrade_hint` read `unknown`. One SSH `omlx --version` per inference node remains,
+because the runtime version is part of the version check. `cluster status` without a token prints that
+reduced payload as it is and does not fill the versions back in.
+A `503` for an anonymous caller says only `status_unavailable`, without the failing host in the text.
+Live client identities (`active_edge_requests`, i.e. who is generating against which alias right now),
+live load (`summary.active_requests`, `waiting_requests`, `traffic_state`), memory turnover
+(`recently_used_models`, `stale_loaded_models`, `recent_idle_threshold_seconds`), the per-node
+`model_statuses` (`runtime_id`, `actual_size`, `idle_seconds`, `last_access`), node `host`,
+`public_host` and `admin_url`, the top-level `health` block and per-node `errors` are only returned to
+a request that carries `Authorization: Bearer <TF_EDGE_ADMIN_TOKEN>` - the same admin token as the
+usage data paths. An invalid or
+missing token is treated as anonymous: it never reveals the detail and never becomes an error on this route, so
+liveness monitoring keeps working without credentials even when a token is configured. `thunder-forge cluster
+status` (`make status`) sends the token when the repo `.env` has one and otherwise prints the reduced payload.
+
 ## Daily Usage Reporting
 
 Thunder Forge now has a file-backed daily usage workflow designed for KISS/DRY/YAGNI operation:
