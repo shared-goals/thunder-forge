@@ -123,7 +123,8 @@ async function load() {
   // Node samples exist for hours with no edge traffic, so the axis is the union.
   const hours = [...new Set([...Object.keys(byHour), ...Object.keys(loadByHour)])].sort();
   const memory = nodeMetrics.model_memory || {};
-  const nodeIds = [...new Set(Object.keys(byNodeHour))].sort();
+  // "unknown" is the residual attribution bucket, not a node to draw a series for.
+  const nodeIds = [...new Set(Object.keys(byNodeHour))].filter((node) => node !== "unknown").sort();
   const loadNodes = [...new Set(Object.values(loadByHour).flatMap((v) => Object.keys(v)))].sort();
 
   const selected = data.users.selected || [];
@@ -137,7 +138,8 @@ async function load() {
     // Sessionless clients (embeddings, ingest) always read cold, so the aggregate
     // share is labeled as a request share and the per-client split carries the truth.
     coldTotal.cold || coldTotal.warm ? "cold " + percent(coldTotal.cold_share || 0) + " of reqs (sessionless = cold)" : "cold \u2013",
-    "nodes " + Object.keys(data.requests.by_node).length,
+    // "unknown" is the residual attribution bucket, not a node.
+    "nodes " + Object.keys(data.requests.by_node).filter((node) => node !== "unknown").length,
     selected.length ? "user " + selected.join(", ") : "",
     data.period === "all" ? "all days merged into hour-of-day buckets" : "",
     selected.length ? "node load and memory stay cluster-wide" : "",

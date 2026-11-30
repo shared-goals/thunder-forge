@@ -429,6 +429,28 @@ Summary dimensions include:
 - by model: requests, consumed time, tokens when present
 - node hot-loaded model sets from collected node snapshots
 
+Failure and coverage signals in the same summary:
+
+- `requests.by_status`: histogram of `status_code` responses, and `failures_total` for `status_code >= 400`
+  plus any row whose `error_kind` is a cluster failure — a stream that died after its headers still
+  reads `200`. `client_aborted` is not counted: that failure is the client's own choice
+- residual buckets keep the breakdowns honest: `requests.by_node["unknown"]` (no endpoint attribution),
+  `requests.by_model["unknown"]` (empty model, for example `/v1/models`), and
+  `requests.unauthenticated` (records carrying the unauthenticated marker, counted even when
+  `operations.usage.exclude_unauthenticated` keeps them out of the other breakdowns)
+- every breakdown sums to `requests.total` except the model ones, which still omit models listed in
+  `operations.usage.exclude_models` by design
+- `requests.by_hour` and `requests.by_node_hour` always carry all 24 hours, keyed by hour of day: with
+  `--period all` the same hour of different days is summed into one bucket, so 16:00 is the total of every
+  16:00 in the log, not one day's. An idle hour reads
+  as a zero instead of vanishing; with `--period all` a record with no parsable timestamp
+  lands in an extra `"unknown"` bucket instead of being dropped, while a dated period can only judge a
+  record by the timestamp it lacks, so that record is left out
+- `coverage.first_record_at` / `coverage.last_record_at` and `partial: true` when the period is older
+  than the oldest day in the log (missing, not empty), when the log holds no dated record at all, or
+  when it is the oldest day and its first record starts after the first minute, which is the day
+  retention can truncate
+
 ### Minimal Metric Strategy
 
 Thunder Forge should collect only the smallest set of base signals needed to answer two questions:
@@ -541,6 +563,9 @@ duckdb -readonly -cmd ".mode table" -cmd ".headers on" \
 # or
 make usage-duckdb 2026-06-02
 ```
+
+The `make usage-duckdb` default period is the local date (`date +%F`), matching the local offset
+in each log record; pass `YYYY-MM-DD` to query another day.
 
 ## Similar Repo Landscape (Olla/oMLX/Mac Cluster)
 
