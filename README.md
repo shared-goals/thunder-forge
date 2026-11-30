@@ -454,6 +454,54 @@ make usage 2026-06-02
 make usage-json 2026-06-02
 ```
 
+Alert on recent failures from the same access log:
+
+```bash
+uv run thunder-forge usage check
+uv run thunder-forge usage check --window 1h --max-failure-rate 0.02 --min-requests 20
+uv run thunder-forge usage check --window 15m --include-client-errors --json
+
+# or
+make usage-check 15m
+```
+
+`usage check` reads the log resolved from `services.edge.access_log` (default `logs/tf-edge-access.jsonl`),
+or `--access-log <path>` (which needs no `tfconfig.yaml` beside the copy), keeps the records whose
+`timestamp` falls inside `--window` (default `15m`;
+suffix `s`, `m`, or `h`), and compares the failure ratio against `--max-failure-rate` (default `0.05`).
+A record counts as a failure when `status_code >= 500`, when `--include-client-errors` widens the floor
+to `>= 400`, or when it carries a cluster `error_kind` — the same `error_kind` rule `usage report` counts
+with, so a stream that died after its headers (`status_code: 200`) is a failure here too. A
+`client_aborted` row is not: that is the client's own choice. `--max-failure-rate` is a ratio (`0.05` is
+five percent) and is rejected outside `0…1`. Below `--min-requests` (default `5`) it reports
+`insufficient data` instead of breaching — unless every request that did arrive failed, which is an
+outage, not a small sample.
+
+`--json` prints one object: `window_seconds`, `requests`, `failures`, `failure_rate`, `threshold`,
+`min_requests`, `breached`, `insufficient_data`, `stale`, `statuses`, `log_path`, `checked_at`,
+`newest_record_at`. The last one is the newest record in the whole log, outside the window too.
+
+`--max-staleness` turns silence into a breach: when the newest record is older than that (seconds,
+minutes or hours, like `--window`), the edge stopped writing and no request failure can show it. Pick it
+longer than the quietest night this cluster has, or leave it off; `8h` is the cron example's choice.
+
+Each run reads the whole log file in memory, whatever retention has left; at a few thousand records a day
+that is milliseconds, and it is the reason a scheduled `usage trim-logs` matters.
+
+Exit codes:
+
+- `0`: healthy, or too few requests in the window to judge
+- `1`: breach — the failure rate is over the threshold, or the log is staler than `--max-staleness`
+  (`make usage-check` reports a breach as make's own exit `2`, so a wrapper that needs the three
+  codes calls `uv run thunder-forge usage check` directly, as the cron line below does)
+- `2`: operator error: a missing or unreadable access log, an invalid `--window` or `--max-staleness`, a `--max-failure-rate` outside `0…1`, or a negative `--min-requests`
+
+Run it from a host that can read the log, for example every five minutes from cron:
+
+```cron
+*/5 * * * * cd /mnt/samsung/thunder-forge && uv run thunder-forge usage check --window 15m --max-staleness 8h >> logs/usage-check.log 2>&1 || logger -t tf-usage-check "usage check exit $?"
+```
+
 Summary dimensions include:
 
 - by user (`tf_user`/`client_id`): requests, consumed time (`latency_ms` sum)

@@ -115,7 +115,8 @@ def _load_jsonl_lines(path: Path) -> tuple[list[dict[str, object]], int]:
     if not path.exists():
         return records, invalid_lines
 
-    for line in path.read_text().splitlines():
+    # A log copied off a host can be cut mid-character; a decode error must not exit as a breach.
+    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
         if not line.strip():
             continue
         try:
@@ -232,6 +233,16 @@ def _is_cold(started: datetime, previous: datetime | None) -> bool:
     affinity already expired.
     """
     return previous is None or (started - previous).total_seconds() > DEFAULT_STICKY_IDLE_TTL_SECONDS
+
+
+def is_cluster_failure(record: dict[str, object]) -> bool:
+    """True when the edge, not the client, failed the exchange.
+
+    A stream that died after its headers keeps `status_code: 200`, so the error kind is what says
+    the request did not complete. `client_aborted` is the client's own decision, not a failure.
+    """
+    error_kind = record.get("error_kind")
+    return isinstance(error_kind, str) and error_kind not in ("", "client_aborted")
 
 
 def _as_non_negative_int(raw: object) -> int | None:
@@ -469,9 +480,7 @@ def summarize_daily_usage(
         # A stream that died after its headers keeps status_code 200, so the error kind is what
         # says the request did not complete. `client_aborted` is the client's decision, not a
         # cluster failure, so it stays out of this count.
-        error_kind = payload.get("error_kind")
-        cluster_failure = isinstance(error_kind, str) and error_kind not in ("", "client_aborted")
-        if cluster_failure or (status_code is not None and status_code >= 400):
+        if is_cluster_failure(payload) or (status_code is not None and status_code >= 400):
             failures_total += 1
         # Records without an endpoint attribution still count; the residual bucket makes
         # the breakdown add up to requests.total instead of hiding them.
