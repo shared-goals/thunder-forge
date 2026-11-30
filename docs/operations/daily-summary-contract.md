@@ -53,7 +53,7 @@ Expected keys:
   a client that hangs up mid-body leaves a `200` with no failure field set — the record cannot tell a delivered
   answer from a truncated one)
 - `error_kind` (empty when the edge itself raised nothing for the request — including a rejected request and an error status Olla answered on its own, such as `503` with no healthy node; otherwise `edge_timeout`, `edge_connect`, `upstream_error`, `stream_aborted` or `client_aborted`)
-- optional token fields: `prompt_tokens`, `completion_tokens`, `total_tokens`
+- no token fields: the edge records neither prompt nor completion tokens, so no cost per record
 
 ### Node Snapshot JSONL
 
@@ -115,16 +115,14 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
   record with no parsable timestamp lands in an extra `"unknown"` bucket in both hour breakdowns, so
   `by_node_hour` still sums to `requests.total`. A dated period keeps only records whose timestamp it
   can parse, so the sum still matches: an undated record is outside every day)
-- `failures_total` (top level: records with `status_code >= 400`, plus any record whose
-  `error_kind` is a cluster failure — a stream that died after its headers keeps
-  `status_code: 200`; `client_aborted` is the client's own choice and is not counted)
+- `failures_total` (top level: records with `status_code >= 400`, plus any record whose `error_kind`
+  is a cluster failure, so it is not the count of non-2xx rows — a stream that died after its headers
+  is recorded with the status it was given and a `stream_aborted` kind; `client_aborted` is the
+  client's own choice and is not counted)
 - `consumed_ms.total`
 - `consumed_ms.by_user`
 - `consumed_ms.by_node`
 - `consumed_ms.by_model`
-- `tokens.by_user` (when available)
-- `tokens.by_node` (when available)
-- `tokens.by_model` (when available)
 - `latency_ms.by_hour` (nearest-rank `p50`, `p95`, `max`, and `count` per 0-23 bucket; with
   `period=all` the buckets are hour-of-day across every retained day, not distinct days)
 - `cache.ttl_seconds` (the Olla sticky-session idle TTL the cold/warm split used: `600` s, the
@@ -142,14 +140,16 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
   retained records of the period, `null` when the period holds none; they ignore the `?user=`
   filter and describe the log, not the filtered view)
 - `partial` (true when the requested period is older than the oldest day in the log — the period
-  is missing, not empty — or when it is the oldest day **and** its first record starts after
-  00:00:59; minute granularity, so a cut inside the first minute is not flagged) Retention cuts
-  the file at an absolute `now - N days` instant, so the
-  oldest day is the only one it can truncate. The flag is a warning, not proof: an idle morning
-  looks the same as a truncated morning)
+  is missing, not empty — when the log holds no dated record at all, or when it is the oldest day
+  **and** its first record starts after 00:00:59; minute granularity, so a cut inside the first
+  minute is not flagged). Retention cuts the file at an absolute `now - N days` instant, so the
+  oldest day is the only one it can truncate; the flag is a warning, not proof, because an idle
+  morning looks the same as a truncated one
 - `invalid_lines`
 
-`consumed_ms` is defined as sum of edge-observed `latency_ms`.
+`consumed_ms` is the sum of edge-observed `latency_ms`: wall time at the edge, so a streaming request's
+time ends when the last byte reaches the client and includes client backpressure. It is not model
+service time, and it is not time a client waited in a queue in front of the edge.
 
 ## Cold and Warm Cache
 
@@ -250,8 +250,8 @@ Aggregation honours `operations.usage.exclude_models` and
 Run parameterized daily SQL directly on JSONL:
 
 ```bash
-duckdb -readonly -cmd ".mode table" -cmd ".headers on" \
-  -cmd ".param set period 2026-06-02" \
+duckdb -cmd ".mode table" -cmd ".headers on" \
+  -cmd "set variable period='2026-06-02'" \
   -f docs/operations/daily-usage-duckdb.sql
 
 # or
@@ -260,12 +260,15 @@ make usage-duckdb 2026-06-02
 
 The SQL script emits daily tables for:
 
-- by user: requests, consumed time, tokens
-- by node: requests, consumed time, tokens
+- by user: requests, consumed time
+- by node: requests, consumed time
 - by hour: requests with model and user split
 - by node/hour: request split
-- by model: requests, consumed time, tokens
+- by model: requests, consumed time
 - node hot-loaded summary from collected snapshots
+
+No table carries a token count: the access record has no token field (see Guardrails), so the script
+projects none.
 
 ## Guardrails
 
@@ -273,7 +276,8 @@ The SQL script emits daily tables for:
   ADR 0002 (see its MVP guardrails)
 - the edge dashboard is a read-only view over the same JSONL files, not a second store
 - edge traffic is the request source of truth for now
-- token fields are optional and consumed only when present
+- token fields exist nowhere in the log; the DuckDB script no longer projects a `tokens` column at
+  all, and adding one back needs the edge to collect tokens first (README, Minimal Metric Strategy)
 - hot-loaded model sets come from oMLX model status snapshots
 
 ## Evolution

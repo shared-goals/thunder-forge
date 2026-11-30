@@ -424,16 +424,16 @@ make usage-json 2026-06-02
 
 Summary dimensions include:
 
-- by user (`tf_user`/`client_id`): requests, consumed time (`latency_ms` sum), tokens when present
-- by node (`msm1`-`msm4`): requests, consumed time, tokens, by-model split, by-hour split
-- by model: requests, consumed time, tokens when present
+- by user (`tf_user`/`client_id`): requests, consumed time (`latency_ms` sum)
+- by node (`msm1`-`msm4`): requests, consumed time, by-model split, by-hour split
+- by model: requests, consumed time
 - node hot-loaded model sets from collected node snapshots
 
 Failure and coverage signals in the same summary:
 
 - `requests.by_status`: histogram of `status_code` responses, and `failures_total` for `status_code >= 400`
-  plus any row whose `error_kind` is a cluster failure — a stream that died after its headers still
-  reads `200`. `client_aborted` is not counted: that failure is the client's own choice
+  plus any row whose `error_kind` is a cluster failure, which is why the count is not the same as the
+  number of non-2xx rows. `client_aborted` is not counted: that failure is the client's own choice
 - residual buckets keep the breakdowns honest: `requests.by_node["unknown"]` (no endpoint attribution),
   `requests.by_model["unknown"]` (empty model, for example `/v1/models`), and
   `requests.unauthenticated` (records carrying the unauthenticated marker, counted even when
@@ -450,6 +450,12 @@ Failure and coverage signals in the same summary:
   than the oldest day in the log (missing, not empty), when the log holds no dated record at all, or
   when it is the oldest day and its first record starts after the first minute, which is the day
   retention can truncate
+
+Two things the summary deliberately cannot answer. The access log carries no token counts and no
+first-token timestamp, so there is no cost per client and no "how long until the answer started"
+figure; [Minimal Metric Strategy](#minimal-metric-strategy) lists the first-token timestamp still to
+collect, and nothing collects tokens at all. `consumed_ms` is edge-observed `latency_ms`, not model
+service time; `docs/operations/daily-summary-contract.md` carries the exact definition.
 
 ### Minimal Metric Strategy
 
@@ -556,8 +562,8 @@ Data-source decision:
 For ad hoc SQL analysis, use DuckDB directly over JSONL:
 
 ```bash
-duckdb -readonly -cmd ".mode table" -cmd ".headers on" \
-	-cmd ".param set period 2026-06-02" \
+duckdb -cmd ".mode table" -cmd ".headers on" \
+	-cmd "set variable period='2026-06-02'" \
 	-f docs/operations/daily-usage-duckdb.sql
 
 # or
