@@ -66,12 +66,28 @@ Expected keys:
 - `health_ok`
 - `models_ok`
 - `status_ok`
-- `hot_loaded_models` (status entries where `loaded=true`, ordered by latest access)
+- `hot_loaded_models` (aliases of the entries where `loaded=true`, ordered by latest access)
 - `hot_loaded_count`
 - `active_requests` (oMLX status value, `null` when unavailable)
 - `waiting_requests` (oMLX status value, `null` when unavailable)
-- `loaded_models` (`id`, `actual_size` bytes, `idle_seconds` per loaded model)
+- `loaded_models` (`id` alias, or the raw runtime id when no alias is configured; `actual_size` bytes; `idle_seconds` per loaded model)
 - `errors`
+
+`hot_loaded_models` lists only aliases declared for **this node** in the cluster configuration, the
+same membership rule `GET /status` uses. A runtime entry with no configured alias is dropped when it
+holds no memory — tool adapters such as `MarkItDown` report none — and kept under its raw runtime id
+in `loaded_models` when it does, so a hand-loaded model cannot hide its footprint. A kept entry is
+named in `errors` as `no configured alias for runtime model: <id>`. That entry cannot tell a
+hand-loaded model from a `runtime_model_id` that drifted away from the configuration — both look the
+same — so expect one per node per collection run for a node that runs a hand-loaded model; a dropped tool
+adapter adds nothing to `errors`. Nothing in `usage report` reads this list: it is visible in the raw
+`logs/tf-node-metrics.jsonl` or through `usage events --source node-metrics`.
+
+`hot_loaded_models` lists every configured alias of a loaded runtime model, while `loaded_models`
+carries one row per loaded runtime model, using its first alias, so the two counts agree only when
+a runtime model has a single alias. `hot_loaded_count` counts aliases, so a kept model that has no
+alias appears in `loaded_models` only and leaves that count at `0` beside its memory row. A node that lists no models and has nothing loaded writes `hot_loaded_count: 0` and
+`loaded_models: []`, which is indistinguishable from a probe that found nothing loaded.
 
 ## Summary Contract
 
