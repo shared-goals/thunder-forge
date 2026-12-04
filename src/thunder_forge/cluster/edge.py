@@ -489,7 +489,7 @@ def summarize_edge_usage(access_log_path: Path) -> EdgeUsageSummary:
     for payload in payloads:
         client_id = payload.get("client_id")
         if not isinstance(client_id, str) or not client_id:
-            # A rejected key or scanner traffic carries no client; it stays out of the per-client view.
+            # A line with no client id at all: only a hand-written log reaches this, and it is not a client row.
             invalid_lines += 1
             continue
         records[client_id].append(payload)

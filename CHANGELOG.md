@@ -43,7 +43,9 @@ All notable changes to this project will be documented in this file.
 - The DuckDB recipes derive the node id from `olla_endpoint` the way the code does. `^([^-]+)-omlx-`
   could not match a node id that contains a hyphen, so `infer-03-omlx-live` and every label like it
   disappeared from the per-node queries. The recipes also say where they part with `usage report`:
-  an unattributed row is dropped there and bucketed as `unknown` in the report.
+  an unattributed row is dropped by the per-node queries and bucketed as `unknown` in the report,
+  and the recipes count every client and model while the report honours `exclude_models` and
+  `exclude_unauthenticated`.
 
 ### Added
 

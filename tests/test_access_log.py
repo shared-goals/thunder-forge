@@ -53,6 +53,9 @@ def test_failure_covers_an_error_status_and_a_cluster_kind() -> None:
 def test_status_tolerance_is_the_one_the_report_already_had() -> None:
     """A history re-export can carry 500.0; a bool or a negative status is not a status."""
     assert is_failure({"status_code": 500.0}) is True
+    # `json.loads` accepts bare NaN/Infinity, and `int()` raises on both.
+    assert is_failure({"status_code": float("nan")}) is False
+    assert is_failure({"status_code": float("inf")}) is False
     assert is_failure({"status_code": True}) is False
     assert is_failure({"status_code": -1}) is False
     assert is_failure({"status_code": "500"}) is False

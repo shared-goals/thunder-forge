@@ -8,6 +8,9 @@
 -- `olla_endpoint` and bucketed as `unknown` by `usage report`. So recipes 2 and 4 sum below an
 -- unfiltered `requests.by_node` on any day with such traffic. An endpoint that carries no `-omlx-` marker is its
 -- own node in the code and no node here; only that shape needs a hand-written log.
+-- The recipes also count every client and every model, while `usage report` drops
+-- `operations.usage.exclude_models` and, when `exclude_unauthenticated` is set, the
+-- `unauthenticated` client, so a scanner hit or a MarkItDown call shows up here and not there.
 
 -- 1) requests by user
 with request_rows as (
