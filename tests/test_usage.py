@@ -634,7 +634,13 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
         tmp_path,
         [
             # No session id: least-connections can send each turn to another node.
-            {"timestamp": "2026-06-02T08:00:00+00:00", "client_id": "alice", "sticky_id": "", "latency_ms": 5000},
+            {
+                "timestamp": "2026-06-02T08:00:00+00:00",
+                "client_id": "alice",
+                "sticky_id": "",
+                "latency_ms": 5000,
+                "model": "agent",
+            },
             # First turn of a session pays the prefill.
             {
                 "timestamp": "2026-06-02T08:01:00+00:00",
@@ -698,6 +704,8 @@ def _turn(
         "client_id": client,
         "sticky_id": session,
         "latency_ms": latency_ms,
+        # An inference turn names a model; a catalogue listing does not.
+        "model": "agent",
     }
     if endpoint is not None:
         record["olla_endpoint"] = endpoint
@@ -825,7 +833,13 @@ def test_summarize_daily_usage_leaves_a_record_without_a_start_outside_the_split
             {"timestamp": "not-a-timestamp", "client_id": "alice", "sticky_id": "s1", "latency_ms": 100},
             # A session-less turn with the same handicap is outside the split too.
             {"timestamp": "not-a-timestamp", "client_id": "alice", "sticky_id": "", "latency_ms": 300},
-            {"timestamp": "2026-06-02T08:00:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 200},
+            {
+                "timestamp": "2026-06-02T08:00:00+00:00",
+                "client_id": "alice",
+                "sticky_id": "s1",
+                "latency_ms": 200,
+                "model": "agent",
+            },
         ],
     )
 
@@ -901,3 +915,29 @@ def test_summarize_daily_usage_shares_one_session_between_two_clients(tmp_path: 
         "alice": {"cold": 1, "warm": 0, "cold_share": 1.0},
         "bob": {"cold": 0, "warm": 1, "cold_share": 0.0},
     }
+
+
+def test_summarize_daily_usage_leaves_a_catalogue_listing_outside_the_split(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # The edge answers a catalogue listing itself: no model, no node, nothing to cache.
+            {
+                "timestamp": "2026-06-02T08:00:00+00:00",
+                "client_id": "alice",
+                "sticky_id": "s1",
+                "latency_ms": 3,
+                "model": "",
+                "olla_endpoint": "",
+            },
+            _turn("2026-06-02T08:00:01+00:00", endpoint="msm1-omlx-live"),
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    # Counted as a request, never as a cache turn, and it does not open the session either.
+    assert summary.requests_total == 3
+    assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert summary.cache_cold_reasons == {"first_turn": 1}

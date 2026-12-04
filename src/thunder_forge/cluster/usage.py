@@ -557,6 +557,11 @@ def summarize_daily_usage(
         # A turn with no attribution never reached a node, so it cannot become the session's last node:
         # the prefix stays where the session left it.
         current_node = None if node_id == _UNKNOWN_NODE else node_id
+        # A record that named no model and reached no node never asked for inference: a catalogue
+        # listing, or a request the edge refused before routing. Like an undated record it stays out of
+        # the split and still counts in `requests.*`.
+        if not model_name and current_node is None:
+            continue
         reason = _cold_reason(session_key, current_node, session_nodes)
         if reason:
             cold_reasons[reason] += 1

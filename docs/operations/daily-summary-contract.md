@@ -192,6 +192,9 @@ Boundaries of the definition:
 
 - the period and the `?user=` filter are applied **before** counting, so a session that started before
   the period produces one cold request at its first turn inside the period;
+- a record that names no model and reached no node never asked for inference - a catalogue listing, or
+  a request the edge refused before routing - so it stays outside the split the same way, and it does not
+  open its session either;
 - a record with no readable `timestamp` stays outside the cold/warm split (the split needs a start
   time) and does not open its session either: it still counts in `requests` and `latency_ms`, under the
   `unknown` hour (only reachable with `period=all`), so `cache.total` can be smaller than

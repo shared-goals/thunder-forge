@@ -291,6 +291,10 @@ def test_usage_report_cli_text_formats_numbers_and_omits_consumed_breakdowns(tmp
     assert "requests_by_node_model:" not in result.stdout
     assert "consumed_ms_by_node:" not in result.stdout
     assert "consumed_ms_by_model:" not in result.stdout
+    # The text path carries the split and its reasons, so `make usage` answers the tuning question.
+    assert "cache: cold 2 warm 0 cold_share 1.0" in result.stdout
+    assert "cache_cold_reasons:" in result.stdout
+    assert "  - no_session_id: 2" in result.stdout
 
 
 def test_usage_collect_node_metrics_writes_snapshot_jsonl(tmp_path: Path, monkeypatch) -> None:
