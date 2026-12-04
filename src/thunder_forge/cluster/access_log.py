@@ -132,8 +132,9 @@ def read_jsonl_records(path: Path) -> tuple[list[dict[str, object]], int]:
 def is_cluster_failure(record: Mapping[str, object]) -> bool:
     """True when the edge, not the client, failed the exchange.
 
-    A stream that died after its headers keeps `status_code: 200`, so the error kind is what says
-    the request did not complete. `client_aborted` is the client's own decision, not a failure.
+    A failure that came after the headers keeps the status the edge classified (502 or 504) and is
+    marked `stream_aborted` instead of the transport kind, so the status cannot say whether the
+    exchange completed. `client_aborted` is the client's own decision, not a failure.
     """
     error_kind = record.get("error_kind")
     return isinstance(error_kind, str) and error_kind not in ("", "client_aborted")

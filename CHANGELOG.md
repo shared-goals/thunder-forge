@@ -6,12 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
-- `edge usage` counts a failure the way `usage report` does: an error status or a cluster failure, so a
-  stream that died after its headers is no longer invisible in the per-client numbers. The record field
-  set, the failure rule and the endpoint-to-node label now have one implementation owner in
-  `cluster/access_log.py`; neither view keeps a copy. `usage check` reads the status field the
-  same way, so a re-exported `500.0` is a counted request and a failure there too, while a bool or
-  a negative status is no status at all in all three views.
+- `edge usage`, `usage report` and `usage check` count a failure with one function instead of two rules
+  written three times, and the record field set, the failure rule, the status coercion and the
+  endpoint-to-node label have one implementation owner in `cluster/access_log.py`. No figure moves on a
+  log the edge writes: a cluster failure always carries the status the edge classified (502/504) plus
+  its `error_kind`, so the old `status_code >= 400` rule counted the same rows. The views part only on a
+  hand-written or re-exported record: a `500.0` status is now a counted request and a failure
+  everywhere, and a bool or a negative status is no status at all.
 - The usage report measures cache affinity instead of inferring it from the router's idle window: a
   turn is cold when it has no session id, opens the session, landed on a different node than the one
   that last served that session, or carries no node attribution on either side. `cache.cold_reasons`

@@ -1115,31 +1115,17 @@ def test_summarize_edge_usage_groups_requests_by_client(tmp_path) -> None:
     assert client_a.latency_ms_p95 == 30
 
 
-def test_summarize_edge_usage_counts_a_stream_that_died_after_headers(tmp_path) -> None:
-    """`edge usage` publishes the same failure rule as `usage report`, not a status check of its own."""
+def test_summarize_edge_usage_counts_a_cluster_failure_whatever_the_status(tmp_path) -> None:
+    """The writer gives a cluster failure a 502/504 and a kind; a re-exported log may carry it on a 200."""
     log_path = tmp_path / "tf-edge-access.jsonl"
     log_path.write_text(
         "\n".join(
-            [
-                json.dumps(
-                    {
-                        "client_id": "client-a",
-                        "model": "agent",
-                        "status_code": 200,
-                        "error_kind": "stream_aborted",
-                        "latency_ms": 10,
-                    }
-                ),
-                json.dumps({"client_id": "client-a", "model": "agent", "status_code": 200, "latency_ms": 10}),
-                json.dumps(
-                    {
-                        "client_id": "client-a",
-                        "model": "agent",
-                        "status_code": 200,
-                        "error_kind": "client_aborted",
-                        "latency_ms": 10,
-                    }
-                ),
+            json.dumps(record)
+            for record in [
+                {"client_id": "client-a", "model": "agent", "status_code": 502, "error_kind": "stream_aborted"},
+                {"client_id": "client-a", "model": "agent", "status_code": 200, "error_kind": "stream_aborted"},
+                {"client_id": "client-a", "model": "agent", "status_code": 200},
+                {"client_id": "client-a", "model": "agent", "status_code": 200, "error_kind": "client_aborted"},
             ]
         )
         + "\n"
@@ -1147,5 +1133,6 @@ def test_summarize_edge_usage_counts_a_stream_that_died_after_headers(tmp_path) 
 
     summary = summarize_edge_usage(log_path)
 
-    assert summary.requests_total == 3
-    assert summary.clients[0].failures == 1
+    assert summary.requests_total == 4
+    # The old rule counted the 502 row and missed the 200 one; both are one failure now.
+    assert summary.clients[0].failures == 2

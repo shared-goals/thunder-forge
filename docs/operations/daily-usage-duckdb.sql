@@ -3,10 +3,11 @@
 --   set variable period = '2026-06-02';
 -- Read it as getvariable('period'); the quotes matter, or DuckDB binds 2026-06-02 as an integer.
 -- The node id is the part of `olla_endpoint` before the first `-omlx-`, the rule the code uses.
--- An endpoint with no `-omlx-` marker is its own node in the code and no node here, so the
--- per-node recipes drop it while `usage report` counts it under that label. A record with no
--- endpoint at all is `unknown` in the report and also dropped here. Neither shape is reachable
--- while Olla composes the label, so the two views only differ on a hand-written log.
+-- The per-node recipes leave out every row without an endpoint, and that is routine: a catalogue
+-- listing, a rejection before routing, or a request the edge answered itself is written with an empty
+-- `olla_endpoint` and bucketed as `unknown` by `usage report`. So recipes 2 and 4 sum below
+-- `requests.by_node` on any day with such traffic. An endpoint that carries no `-omlx-` marker is its
+-- own node in the code and no node here; only that shape needs a hand-written log.
 
 -- 1) requests by user
 with request_rows as (
