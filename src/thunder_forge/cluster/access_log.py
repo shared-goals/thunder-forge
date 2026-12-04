@@ -17,6 +17,7 @@ from datetime import datetime
 from pathlib import Path
 
 # Olla routes to a node through a `<node>-omlx-<lane>` endpoint label; the node id is the part before it.
+# The DuckDB recipes derive the same node with '^(.+?)-omlx-'; change one, change the other.
 _NODE_LABEL_MARKER = "-omlx-"
 
 
@@ -30,7 +31,8 @@ class UsageRecord:
 
     The failure fields separate what one `status_code` cannot: `stream` marks a request
     that reached the streaming path, `headers_sent` marks a failure that came after the
-    response status and headers reached the client, and `error_kind` the vocabulary below.
+    response status and headers reached the client, and `error_kind` names the failure
+    (`edge_timeout`, `edge_connect`, `upstream_error`, `stream_aborted`, `client_aborted`).
     """
 
     timestamp: str

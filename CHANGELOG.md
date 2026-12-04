@@ -33,6 +33,13 @@ All notable changes to this project will be documented in this file.
   distinguishable from one it did. `--timeout` cannot be set below the Olla connect plus backend budget
   (`OLLA_CONNECT_TIMEOUT_SECONDS` + `OLLA_BACKEND_TIMEOUT_SECONDS`, 125 s by default).
 
+### Fixed
+
+- The DuckDB recipes derive the node id from `olla_endpoint` the way the code does. `^([^-]+)-omlx-`
+  could not match a node id that contains a hyphen, so `infer-03-omlx-live` and every label like it
+  disappeared from the per-node queries. The recipes also say where they part with `usage report`:
+  an unattributed row is dropped there and bucketed as `unknown` in the report.
+
 ### Added
 
 - Agent rules for the live cluster, the publication boundary and secrets, plus an executable release runbook

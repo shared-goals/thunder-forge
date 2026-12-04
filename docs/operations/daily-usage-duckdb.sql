@@ -2,6 +2,9 @@
 -- Required parameter: period (YYYY-MM-DD), set via:
 --   set variable period = '2026-06-02';
 -- Read it as getvariable('period'); the quotes matter, or DuckDB binds 2026-06-02 as an integer.
+-- The node id is the part of `olla_endpoint` before the first `-omlx-`, the rule the code uses.
+-- A record with no endpoint attribution is dropped by the per-node recipes; `usage report`
+-- buckets the same row as `unknown`, so the two do not tie out on an unattributed row.
 
 -- 1) requests by user
 with request_rows as (
