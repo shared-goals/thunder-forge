@@ -634,37 +634,13 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
         tmp_path,
         [
             # No session id: least-connections can send each turn to another node.
-            {
-                "timestamp": "2026-06-02T08:00:00+00:00",
-                "client_id": "alice",
-                "sticky_id": "",
-                "latency_ms": 5000,
-                "model": "agent",
-            },
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", session="", latency_ms=5000),
             # First turn of a session pays the prefill.
-            {
-                "timestamp": "2026-06-02T08:01:00+00:00",
-                "client_id": "alice",
-                "sticky_id": "s1",
-                "latency_ms": 60000,
-                "olla_endpoint": "msm1-omlx-live",
-            },
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live", latency_ms=60000),
             # Same session, same node: the turn reuses the node's prefix.
-            {
-                "timestamp": "2026-06-02T08:06:00+00:00",
-                "client_id": "alice",
-                "sticky_id": "s1",
-                "latency_ms": 8000,
-                "olla_endpoint": "msm1-omlx-live",
-            },
+            _turn("2026-06-02T08:06:00+00:00", endpoint="msm1-omlx-live", latency_ms=8000),
             # A second session starts in another hour.
-            {
-                "timestamp": "2026-06-02T09:00:00+00:00",
-                "client_id": "alice",
-                "sticky_id": "s2",
-                "latency_ms": 7000,
-                "olla_endpoint": "msm1-omlx-live",
-            },
+            _turn("2026-06-02T09:00:00+00:00", endpoint="msm1-omlx-live", session="s2", latency_ms=7000),
         ],
     )
 

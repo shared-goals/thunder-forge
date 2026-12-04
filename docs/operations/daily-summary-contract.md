@@ -164,7 +164,7 @@ A request counts as cold when any of these holds:
 
 1. `sticky_id` is empty - without a session id Olla picks a node by least-connections on every turn, so
    the previous prefix sits on an unknown node;
-2. it is the first request of that `sticky_id` inside the reported period;
+2. it is the first request of that `sticky_id` that the split counts inside the reported period;
 3. the node it landed on is not the node that last served that `sticky_id` - the session lost its
    affinity and its prefix stayed behind on the previous node;
 4. the comparison has no node on one side - this turn carries no `olla_endpoint`, or the session has not
@@ -192,9 +192,12 @@ Boundaries of the definition:
 
 - the period and the `?user=` filter are applied **before** counting, so a session that started before
   the period produces one cold request at its first turn inside the period;
-- a record that names no model and reached no node never asked for inference - a catalogue listing, or
-  a request the edge refused before routing - so it stays outside the split the same way, and it does not
-  open its session either;
+- a record that names no model never asked for inference - a catalogue listing, or a request the edge
+  refused before routing - so it stays outside the split the same way, and it does not open its session
+  either;
+- `requests.by_node.unknown` and `cache.cold_reasons.unknown_node` count different things: the first counts
+  every record the edge could not attribute to a node, including the ones the split leaves out, and the
+  second counts only split turns whose node comparison had no node on one side;
 - a record with no readable `timestamp` stays outside the cold/warm split (the split needs a start
   time) and does not open its session either: it still counts in `requests` and `latency_ms`, under the
   `unknown` hour (only reachable with `period=all`), so `cache.total` can be smaller than
@@ -209,7 +212,9 @@ Boundaries of the definition:
   compared with the last node that actually served the session;
 - the split measures affinity, not observed cache state: a session that lands on the same node can still
   miss, because the node may have evicted its prefix, so read the cold share as a lower bound on cache
-  misses and `unknown_node` as the share the edge could not attribute at all;
+  misses and `unknown_node` as the share whose node comparison could not be made;
+- a period whose records all fall outside the split reports no samples rather than a share of zero: the
+  CLI prints `cache: no split samples in this period`;
 - records are classified in request-start order, not file order: the edge writes a record when the
   request finishes, so a long cold turn is often logged after the short follow-up that followed it;
 - `cold_share` is a share of requests, not of time or tokens; `0.0` for a bucket with no requests;
