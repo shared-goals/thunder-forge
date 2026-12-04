@@ -125,8 +125,8 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
 - `consumed_ms.by_model`
 - `latency_ms.by_hour` (nearest-rank `p50`, `p95`, `max`, and `count` per 0-23 bucket; with
   `period=all` the buckets are hour-of-day across every retained day, not distinct days)
-- `cache.ttl_seconds` (the Olla sticky-session idle TTL the cold/warm split used: `600` s, the
-  `DEFAULT_STICKY_IDLE_TTL_SECONDS` that the generated Olla config also writes)
+- `cache.ttl_seconds` (the Olla sticky-session idle TTL the cold/warm split used: `86400` s, one day,
+  the `DEFAULT_STICKY_IDLE_TTL_SECONDS` that the generated Olla config also writes)
 - `cache.total`, `cache.by_hour`, `cache.by_client` (`cold`, `warm`, `cold_share` — see below)
 - `cache.latency.total` and `cache.latency.hour` (`cold` and `warm` each carry `count`, `p50`, `p95`, so
   the cold tail is read against the warm tail instead of against one merged distribution)

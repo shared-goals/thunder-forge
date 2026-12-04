@@ -18,7 +18,10 @@ _DEFAULT_MODELS_EXCLUDED_FROM_USAGE = {"markitdown"}
 _UNAUTHENTICATED_CLIENT_ID = "unauthenticated"
 # Sliding window of Olla sticky sessions. The generated Olla config writes this number and cold/warm
 # accounting reads it, so the constant lives here: the aggregator stays importable without config.
-DEFAULT_STICKY_IDLE_TTL_SECONDS = 600
+# One day: the window has to survive an ordinary pause between turns of the same conversation, not
+# only the seconds between two consecutive requests. A session that returns inside the window keeps
+# its pinned node and therefore its node-local prefix cache.
+DEFAULT_STICKY_IDLE_TTL_SECONDS = 86400
 
 
 def resolve_usage_period(raw: str) -> str:

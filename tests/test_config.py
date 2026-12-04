@@ -20,6 +20,7 @@ from thunder_forge.cluster.config import (
     parse_cluster_config,
     resolve_build_info,
 )
+from thunder_forge.cluster.usage import DEFAULT_STICKY_IDLE_TTL_SECONDS
 
 # GitHub runners have no usable git identity (no user.name, empty passwd gecos), so a temp-repo
 # commit carries one explicitly. Env beats config, so this also survives a host that sets an empty
@@ -607,6 +608,7 @@ def test_generate_olla_config_node_models_with_alias_and_failover_probe(tmp_path
     assert parsed["proxy"]["engine"] == "olla"
     assert parsed["proxy"]["connection_timeout"] == "5s"
     assert parsed["proxy"]["sticky_sessions"]["enabled"] is True
+    assert parsed["proxy"]["sticky_sessions"]["idle_ttl_seconds"] == DEFAULT_STICKY_IDLE_TTL_SECONDS
     assert parsed["proxy"]["sticky_sessions"]["key_sources"] == ["session_header"]
     endpoints = parsed["discovery"]["static"]["endpoints"]
     assert endpoints == [

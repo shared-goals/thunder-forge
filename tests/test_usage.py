@@ -4,11 +4,13 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
+from itertools import accumulate
 from pathlib import Path
 
 import pytest
 
 from thunder_forge.cluster.usage import (
+    DEFAULT_STICKY_IDLE_TTL_SECONDS,
     extract_hot_loaded_models,
     nearest_rank_percentile,
     peak_concurrency,
@@ -646,7 +648,7 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
     summary = summarize_daily_usage(access_log, period="2026-06-02")
     payload = summary.to_json_dict()
 
-    assert payload["cache"]["ttl_seconds"] == 600
+    assert payload["cache"]["ttl_seconds"] == DEFAULT_STICKY_IDLE_TTL_SECONDS
     assert payload["cache"]["total"] == {"cold": 3, "warm": 1, "cold_share": 0.75}
     assert payload["cache"]["by_hour"] == {
         "08": {"cold": 2, "warm": 1, "cold_share": 0.6667},
@@ -665,21 +667,24 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
 
 
 def test_summarize_daily_usage_marks_a_gap_beyond_the_sticky_ttl_cold(tmp_path: Path) -> None:
-    access_log = _access_log(
-        tmp_path,
-        [
-            # The gap runs between request starts (timestamp - latency_ms), like Olla's window.
-            {"timestamp": "2026-06-02T08:00:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 1000},
-            # 599 s after the first start: still inside the window.
-            {"timestamp": "2026-06-02T08:10:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 2000},
-            # Exactly 600 s: the TTL is a lower bound, not an expiry.
-            {"timestamp": "2026-06-02T08:20:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 2000},
-            # 601 s: the next turn may land on another node.
-            {"timestamp": "2026-06-02T08:30:01+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 2000},
-        ],
-    )
+    # Gaps are built from the constant so the boundary follows any change of the sticky window:
+    # TTL-1 s and exactly TTL s stay inside it (the TTL is a lower bound, not an expiry), TTL+1 s expires.
+    ttl = DEFAULT_STICKY_IDLE_TTL_SECONDS
+    base = datetime(2026, 6, 2, 8, 0, 0, tzinfo=UTC)
+    records = [
+        # The gap runs between request starts (timestamp - latency_ms), like Olla's window.
+        {
+            "timestamp": (base + timedelta(seconds=offset_s, milliseconds=2000)).isoformat(),
+            "client_id": "alice",
+            "sticky_id": "s1",
+            "latency_ms": 2000,
+        }
+        for offset_s in accumulate((0, ttl - 1, ttl, ttl + 1))
+    ]
+    access_log = _access_log(tmp_path, records)
 
-    summary = summarize_daily_usage(access_log, period="2026-06-02")
+    # The boundary sequence spans several days when the window is a day long, so keep the whole log.
+    summary = summarize_daily_usage(access_log, period="all")
 
     assert summary.cache_total.to_json_dict() == {"cold": 2, "warm": 2, "cold_share": 0.5}
 
