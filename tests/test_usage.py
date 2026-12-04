@@ -858,3 +858,27 @@ def test_summarize_daily_usage_counts_cache_inside_the_client_filter(tmp_path: P
     assert only_bob.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
     assert only_bob.cache_by_client["bob"].to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
     assert only_bob.cache_by_hour["08"].to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+
+
+def test_summarize_daily_usage_cold_reasons_partition_the_cold_turns(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # One turn of every kind the report knows, so the partition is checked against all of them.
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", session=""),  # no session id
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live"),  # first turn
+            _turn("2026-06-02T08:02:00+00:00", endpoint="msm1-omlx-live"),  # warm
+            _turn("2026-06-02T08:03:00+00:00", endpoint="msm3-omlx-live"),  # node changed
+            _turn("2026-06-02T08:04:00+00:00", endpoint=None),  # unattributed
+            _turn("2026-06-02T08:05:00+00:00", endpoint="msm3-omlx-live"),  # warm again
+        ],
+    )
+
+    payload = summarize_daily_usage(access_log, period="2026-06-02").to_json_dict()
+    cache = payload["cache"]
+    reasons = cache["cold_reasons"]
+
+    assert reasons == {"no_session_id": 1, "first_turn": 1, "node_changed": 1, "unknown_node": 1}
+    # Published invariant: every cold turn carries exactly one reason, so the counts partition them.
+    assert sum(reasons.values()) == cache["total"]["cold"] == 4
+    assert cache["total"]["warm"] == 2

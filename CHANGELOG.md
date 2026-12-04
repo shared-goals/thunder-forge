@@ -17,9 +17,8 @@ All notable changes to this project will be documented in this file.
   `600`): an ordinary pause between turns of one conversation must not cost the session its node, and with
   it the node-local prefix cache. Tail latencies on resumed sessions are the reason: on the live cluster 74%
   of the turns that followed a pause longer than ten minutes landed on another node and paid a cold prefill.
-  Because `cache.ttl_seconds` is the same constant, the report's cold/warm split moves with it: `cold` now
-  means "no affinity for more than a day", so `cold_share` is not comparable with earlier periods. Read the
-  effect as the share of sessions that changed `olla_endpoint` across a pause, not as `cold_share`.
+  The report's cold/warm split does not follow this value: it reads the node each turn landed on, so read
+  the effect as the share of sessions that changed `olla_endpoint`, not as `cold_share`.
 - Log retention is operator-run only: `edge serve` and `usage collect-node-metrics` no longer trim, and the
   collector lost `--retention-days`. `usage trim-logs` splices live appends instead of skipping a growing log,
   keeps owner and mode, follows symlinks, and exits `1` when a file had to be skipped.
