@@ -195,9 +195,10 @@ Boundaries of the definition:
   the period produces one cold request at its first turn inside the period;
 - a record that never asked for inference, or was refused before it reached a node, is not a turn and
   stays outside the split the same way, without opening a session: a catalogue listing the edge answers
-  itself (no model), a browser probe (no model), a rejected key or an invalid alias (a model but no
-  `olla_endpoint` and a status of 400 or above). A refusal that reached a node - a prefill-guard 507, a
-  stream that died after its headers - stays in, because it paid for a prefill;
+  itself (no model), a browser probe (no model), and any failed request the edge could not attribute to
+  a node: a rejected key, an invalid alias, a `502` it could not place, a `504` whose headers never
+  arrived (a model, no `olla_endpoint`, status 400 or above). A failure that did reach a node - a
+  prefill-guard `507`, a stream that died after its headers - stays in, because it paid for a prefill;
 - `requests.by_node.unknown` and `cache.cold_reasons.unknown_node` count different things: the first counts
   every record the edge could not attribute to a node, including the ones the split leaves out, and the
   second counts only split turns whose node comparison had no node on one side;
@@ -209,10 +210,10 @@ Boundaries of the definition:
   falls under rule 1 - check `cache.by_client` before reading the aggregate share;
 - the last served turn belongs to the `sticky_id`, not to the client: two clients behind one shared
   session id share one history, so `cache.by_client` follows the session, not the caller;
-- a turn that is in the split without an `olla_endpoint` - an `200` answer with no attribution, or an
-  upstream that never answered - is cold on its own, and it does not become the session's last node: it
-  never reached a node, so it cannot have evicted the prefix the session left behind, and the next
-  attributed turn is compared with the last node that actually served the session;
+- a turn that is in the split without an `olla_endpoint` - an `200` answer with no attribution - is cold
+  on its own, and it does not become the session's last node: it never reached a node, so it cannot have
+  evicted the prefix the session left behind, and the next attributed turn is compared with the last node
+  that actually served the session;
 - the split measures affinity, not observed cache state: a session that lands on the same node can still
   miss, because the node may have evicted its prefix, so read the cold share as a lower bound on cache
   misses and `unknown_node` as the share whose node comparison could not be made;
