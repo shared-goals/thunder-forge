@@ -32,12 +32,13 @@ def test_written_record_reads_back_to_the_node_it_landed_on() -> None:
     assert is_failure(payload) is False
 
 
-def test_failure_covers_an_error_status_and_a_stream_that_died_after_headers() -> None:
+def test_failure_covers_an_error_status_and_a_cluster_kind() -> None:
     def record(status_code: int, error_kind: str = "") -> dict[str, object]:
         return {"status_code": status_code, "error_kind": error_kind}
 
     assert is_failure(record(500)) is True
     assert is_failure(record(401)) is True
+    assert is_failure(record(502, "stream_aborted")) is True
     assert is_failure(record(200, "stream_aborted")) is True
     assert is_failure(record(200, "edge_timeout")) is True
     # A client hanging up is the client's choice, and a clean turn is no failure.
@@ -85,6 +86,6 @@ def test_a_byte_that_is_not_utf8_costs_one_line(tmp_path: Path) -> None:
     assert invalid_lines == 1
 
 
-def test_a_record_without_a_status_or_with_a_foreign_kind_is_no_failure() -> None:
+def test_a_record_with_no_status_and_no_kind_is_no_failure() -> None:
     assert is_failure({}) is False
     assert is_failure({"status_code": 200, "error_kind": None}) is False

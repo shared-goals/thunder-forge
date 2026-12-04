@@ -211,8 +211,12 @@ def test_usage_check_counts_a_stream_abort_and_ignores_a_client_abort(tmp_path: 
     assert payload["failures"] == 1
 
 
-def test_usage_check_reads_a_status_the_way_the_report_does(tmp_path: Path, monkeypatch) -> None:
-    """A re-exported 500.0 is a request and a failure; a bool or a negative is not a status at all."""
+def test_usage_check_counts_a_coerced_status_like_the_other_views(tmp_path: Path, monkeypatch) -> None:
+    """A re-exported 500.0 is a request and a failure; a bool or a negative is no status at all.
+
+    The three views agree on the status and part on the denominator: this gate leaves a statusless
+    row out of its ratio, while the report and `edge usage` count it under `unknown`.
+    """
     records = [
         {**_record(200, 1), "status_code": 500.0},
         {**_record(200, 2), "status_code": True},

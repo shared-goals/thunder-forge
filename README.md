@@ -471,7 +471,8 @@ or `--access-log <path>` (which needs no `tfconfig.yaml` beside the copy), keeps
 suffix `s`, `m`, or `h`), and compares the failure ratio against `--max-failure-rate` (default `0.05`).
 A record counts as a failure when `status_code >= 500`, when `--include-client-errors` widens the floor
 to `>= 400`, or when it carries a cluster `error_kind` — the same `error_kind` rule `usage report` counts
-with, so a stream that died after its headers (`status_code: 200`) is a failure here too. A
+with, so a stream that died after its headers (`502`/`504` with `error_kind: stream_aborted`) is a
+failure here too. A
 `client_aborted` row is not: that is the client's own choice. `--max-failure-rate` is a ratio (`0.05` is
 five percent) and is rejected outside `0…1`. Below `--min-requests` (default `5`) it reports
 `insufficient data` instead of breaching — unless every request that did arrive failed, which is an

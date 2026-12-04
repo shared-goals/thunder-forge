@@ -12,7 +12,8 @@ All notable changes to this project will be documented in this file.
   log the edge writes: a cluster failure always carries the status the edge classified (502/504) plus
   its `error_kind`, so the old `status_code >= 400` rule counted the same rows. The views part only on a
   hand-written or re-exported record: a `500.0` status is now a counted request and a failure
-  everywhere, and a bool or a negative status is no status at all.
+  everywhere, and a bool or a negative status is no status at all — `usage check` also leaves such
+  a row out of its ratio, while `usage report` and `edge usage` count it under `unknown`.
 - The usage report measures cache affinity instead of inferring it from the router's idle window: a
   turn is cold when it has no session id, opens the session, landed on a different node than the one
   that last served that session, or carries no node attribution on either side. `cache.cold_reasons`

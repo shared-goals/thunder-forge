@@ -324,8 +324,9 @@ class DailyUsageSummary:
                 "by_hour": self.requests_by_hour,
                 "by_node_hour": self.requests_by_node_hour,
             },
-            # Records that failed on the cluster side: status_code >= 400, plus a stream that died
-            # after its headers (status 200). A client abort is not counted.
+            # Records that failed on the cluster side: status_code >= 400, plus any record whose
+            # `error_kind` is a cluster failure (a stream that died after its headers keeps the 502/504
+            # the edge classified). A client abort is not counted.
             "failures_total": self.failures_total,
             "coverage": {
                 "first_record_at": self.coverage_first_record_at,
@@ -458,9 +459,8 @@ def summarize_daily_usage(
         consumed_ms_total += latency_ms
         status_code = as_non_negative_int(payload.get("status_code"))
         requests_by_status[str(status_code) if status_code is not None else "unknown"] += 1
-        # A stream that died after its headers keeps status_code 200, so the error kind is what
-        # says the request did not complete. `client_aborted` is the client's decision, not a
-        # cluster failure, so it stays out of this count.
+        # A cluster failure carries the status the edge classified (502 or 504) plus its `error_kind`;
+        # `client_aborted` is the client's own decision and stays out of this count.
         if is_failure(payload):
             failures_total += 1
         # Records without an endpoint attribution still count; the residual bucket makes

@@ -5,8 +5,8 @@
 -- The node id is the part of `olla_endpoint` before the first `-omlx-`, the rule the code uses.
 -- The per-node recipes leave out every row without an endpoint, and that is routine: a catalogue
 -- listing, a rejection before routing, or a request the edge answered itself is written with an empty
--- `olla_endpoint` and bucketed as `unknown` by `usage report`. So recipes 2 and 4 sum below
--- `requests.by_node` on any day with such traffic. An endpoint that carries no `-omlx-` marker is its
+-- `olla_endpoint` and bucketed as `unknown` by `usage report`. So recipes 2 and 4 sum below an
+-- unfiltered `requests.by_node` on any day with such traffic. An endpoint that carries no `-omlx-` marker is its
 -- own node in the code and no node here; only that shape needs a hand-written log.
 
 -- 1) requests by user
