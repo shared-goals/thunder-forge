@@ -229,9 +229,9 @@ Boundaries of the definition:
 
 ## CLI Exit Codes
 
-`usage report` and `usage report --json` exit `2` and name the resolved path when the access log
-file is absent, instead of printing `requests_total: 0` for a mistyped path or a wrong checkout.
-An invalid `--period` stays `1`.
+`usage report`, `usage report --json` and `edge usage` exit `2` and name the resolved path when the
+access log file is absent or is not a file, instead of printing `requests_total: 0` for a mistyped
+path or a wrong checkout. An invalid `--period` stays `1`.
 
 ## HTTP Contract
 

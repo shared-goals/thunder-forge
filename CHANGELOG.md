@@ -16,7 +16,9 @@ All notable changes to this project will be documented in this file.
   hand-written or re-exported record: a `500.0` status is now a counted request and a failure
   everywhere, and a bool or a negative status is no status at all — `usage check` also leaves such
   a row out of its ratio, while `usage report` buckets it under `unknown` and `edge usage` counts it
-  in `requests`.
+  in `requests`. `latency_ms` is read through the same coercion: `10.5` is 10 ms in every view, and
+  a bool or a negative latency costs the whole row (`invalid_lines`), where `edge usage` only drops
+  the sample.
 - The usage report measures cache affinity instead of inferring it from the router's idle window: a
   turn is cold when it has no session id, opens the session, landed on a different node than the one
   that last served that session, or carries no node attribution on either side. `cache.cold_reasons`
@@ -48,6 +50,8 @@ All notable changes to this project will be documented in this file.
   an unattributed row is dropped by the per-node queries and bucketed as `unknown` in the report,
   and the recipes count every client and model while the report honours `exclude_models` and
   `exclude_unauthenticated`.
+- A byte that is not UTF-8 in a copied access log costs one `invalid_lines` instead of failing
+  `edge usage` and the `cluster status` user enrichment with a decode error.
 
 ### Added
 

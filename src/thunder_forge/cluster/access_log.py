@@ -169,5 +169,5 @@ def node_id_from_endpoint(raw: object) -> str:
     if not endpoint:
         return ""
     if _NODE_LABEL_MARKER in endpoint:
-        return endpoint.split(_NODE_LABEL_MARKER, 1)[0]
+        return endpoint.split(_NODE_LABEL_MARKER, 1)[0].strip()
     return endpoint

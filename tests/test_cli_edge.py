@@ -1128,11 +1128,12 @@ def test_edge_usage_cli_summarizes_access_log_by_client(tmp_path, monkeypatch) -
     assert "infer-03-omlx-live: 1" in result.stdout
 
 
-def test_edge_usage_cli_refuses_a_missing_log(tmp_path, monkeypatch) -> None:
-    """A mistyped path is not a quiet day: the two other views already exit 2."""
+def test_edge_usage_cli_refuses_a_path_that_is_not_a_log(tmp_path, monkeypatch) -> None:
+    """A mistyped path is not a quiet day: a directory fails with exit 2, not a traceback."""
     import thunder_forge.cli as cli_module
 
-    missing = tmp_path / "absent.jsonl"
+    missing = tmp_path / "a-directory"
+    missing.mkdir()
     monkeypatch.setattr(cli_module, "_load_config", lambda: (_cluster_config(), tmp_path), raising=False)
 
     result = runner.invoke(app, ["edge", "usage", "--access-log", str(missing)])

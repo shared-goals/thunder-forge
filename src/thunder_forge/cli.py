@@ -3631,7 +3631,7 @@ def edge_usage(
     """Summarize TF edge JSONL request accounting by client id."""
     config, repo_root = _load_config()
     log_path = _edge_access_log_path(repo_root, config, access_log)
-    if not log_path.exists():
+    if not log_path.is_file():
         # A mistyped path must not look like a quiet day with zero traffic.
         typer.echo(f"Error: access log not found: {log_path}", err=True)
         raise typer.Exit(2)
@@ -3691,7 +3691,7 @@ def usage_report(
     except ValueError:
         typer.echo(f"Error: invalid period {period!r}, expected YYYY-MM-DD, today, or all", err=True)
         raise typer.Exit(1)
-    if not access_log_path.exists():
+    if not access_log_path.is_file():
         # A missing or mistyped log must not look like a quiet day with zero traffic.
         typer.echo(f"Error: access log not found: {access_log_path}", err=True)
         raise typer.Exit(2)
