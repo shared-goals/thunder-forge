@@ -6,6 +6,10 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `edge usage` counts a failure the way `usage report` does: an error status or a cluster failure, so a
+  stream that died after its headers is no longer invisible in the per-client numbers. The record field
+  set, the failure rule and the endpoint-to-node label now have one implementation owner in
+  `cluster/access_log.py`; neither view keeps a copy.
 - The usage report measures cache affinity instead of inferring it from the router's idle window: a
   turn is cold when it has no session id, opens the session, landed on a different node than the one
   that last served that session, or carries no node attribution on either side. `cache.cold_reasons`
