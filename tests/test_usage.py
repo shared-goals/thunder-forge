@@ -882,3 +882,22 @@ def test_summarize_daily_usage_cold_reasons_partition_the_cold_turns(tmp_path: P
     # Published invariant: every cold turn carries exactly one reason, so the counts partition them.
     assert sum(reasons.values()) == cache["total"]["cold"] == 4
     assert cache["total"]["warm"] == 2
+
+
+def test_summarize_daily_usage_shares_one_session_between_two_clients(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", client="alice"),
+            # Same session id from another caller: the history belongs to the session, not the client.
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live", client="bob"),
+        ],
+    )
+
+    payload = summarize_daily_usage(access_log, period="2026-06-02").to_json_dict()
+
+    assert payload["cache"]["total"] == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert payload["cache"]["by_client"] == {
+        "alice": {"cold": 1, "warm": 0, "cold_share": 1.0},
+        "bob": {"cold": 0, "warm": 1, "cold_share": 0.0},
+    }
