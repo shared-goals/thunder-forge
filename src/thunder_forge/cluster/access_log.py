@@ -134,7 +134,8 @@ def is_cluster_failure(record: Mapping[str, object]) -> bool:
 
     A failure that came after the headers keeps the status the edge classified (502 or 504) and is
     marked `stream_aborted` instead of the transport kind, so the status cannot say whether the
-    exchange completed. `client_aborted` is the client's own decision, not a failure.
+    exchange completed. `client_aborted` drops the kind only: a client that hung up on a 2xx answer is
+    no failure, one that hung up on an error response is counted by that status.
     """
     error_kind = record.get("error_kind")
     return isinstance(error_kind, str) and error_kind not in ("", "client_aborted")

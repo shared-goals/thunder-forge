@@ -117,8 +117,9 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
   can parse, so the sum still matches: an undated record is outside every day)
 - `failures_total` (top level: records with `status_code >= 400`, plus any record whose `error_kind`
   is a cluster failure, so it is not the count of non-2xx rows — a stream that died after its headers
-  is recorded with the status it was given and a `stream_aborted` kind; `client_aborted` is the
-  client's own choice and is not counted)
+  is recorded with the status it was given and a `stream_aborted` kind; `client_aborted` drops the
+  kind only, so a hang-up on a 2xx answer is not counted and one on an error response is counted by
+  that status)
 - `consumed_ms.total`
 - `consumed_ms.by_user`
 - `consumed_ms.by_node`

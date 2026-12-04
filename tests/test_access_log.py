@@ -41,8 +41,10 @@ def test_failure_covers_an_error_status_and_a_cluster_kind() -> None:
     assert is_failure(record(502, "stream_aborted")) is True
     assert is_failure(record(200, "stream_aborted")) is True
     assert is_failure(record(200, "edge_timeout")) is True
-    # A client hanging up is the client's choice, and a clean turn is no failure.
+    # A client hanging up drops the kind only: on a 2xx answer it is no failure, on an error
+    # response the status still counts it.
     assert is_failure(record(200, "client_aborted")) is False
+    assert is_failure(record(502, "client_aborted")) is True
     assert is_failure(record(200)) is False
 
 

@@ -215,7 +215,8 @@ def test_usage_check_counts_a_coerced_status_like_the_other_views(tmp_path: Path
     """A re-exported 500.0 is a request and a failure; a bool or a negative is no status at all.
 
     The three views agree on the status and part on the denominator: this gate leaves a statusless
-    row out of its ratio, while the report and `edge usage` count it under `unknown`.
+    row out of its ratio, `usage report` buckets it under `unknown`, `edge usage` counts it in
+    requests.
     """
     records = [
         {**_record(200, 1), "status_code": 500.0},

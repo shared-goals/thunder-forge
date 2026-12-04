@@ -324,9 +324,10 @@ class DailyUsageSummary:
                 "by_hour": self.requests_by_hour,
                 "by_node_hour": self.requests_by_node_hour,
             },
-            # Records that failed on the cluster side: status_code >= 400, plus any record whose
-            # `error_kind` is a cluster failure (a stream that died after its headers keeps the 502/504
-            # the edge classified). A client abort is not counted.
+            # Records counted as failures: status_code >= 400, plus any record whose `error_kind` is a
+            # cluster failure (a stream that died after its headers keeps the 502/504 the edge
+            # classified). A client abort on a 2xx answer drops the kind and stays out; on an error
+            # response it is counted by that status.
             "failures_total": self.failures_total,
             "coverage": {
                 "first_record_at": self.coverage_first_record_at,
