@@ -13,6 +13,7 @@ from datetime import UTC, datetime, timedelta
 from pathlib import Path
 
 from thunder_forge.cluster.access_log import (
+    as_non_negative_int,
     is_failure,
     node_id_from_endpoint,
     read_jsonl_records,
@@ -226,16 +227,6 @@ def _cold_reason(
     if current_node != previous_node:
         return "node_changed"
     return None
-
-
-def as_non_negative_int(raw: object) -> int | None:
-    """Accept ints and finite floats; oMLX reports sizes as either."""
-    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
-        return None
-    if isinstance(raw, float) and not math.isfinite(raw):
-        return None
-    value = int(raw)
-    return value if value >= 0 else None
 
 
 def _ordered_list_map(values: dict[str, list[str]]) -> dict[str, list[str]]:

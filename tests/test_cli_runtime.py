@@ -49,7 +49,7 @@ def _write_edge_access_log(
     """Write edge access-log records as (client_id, model alias, seconds_ago).
 
     The olla endpoint label is derived from the node id so that
-    derive_node_id_from_olla_endpoint maps it back to `node`.
+    node_id_from_endpoint maps it back to `node`.
     """
     from datetime import datetime, timedelta
 

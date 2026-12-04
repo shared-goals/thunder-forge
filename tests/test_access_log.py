@@ -45,6 +45,14 @@ def test_failure_covers_an_error_status_and_a_stream_that_died_after_headers() -
     assert is_failure(record(200)) is False
 
 
+def test_status_tolerance_is_the_one_the_report_already_had() -> None:
+    """A history re-export can carry 500.0; a bool or a negative status is not a status."""
+    assert is_failure({"status_code": 500.0}) is True
+    assert is_failure({"status_code": True}) is False
+    assert is_failure({"status_code": -1}) is False
+    assert is_failure({"status_code": "500"}) is False
+
+
 def test_endpoint_without_a_lane_marker_speaks_for_itself() -> None:
     assert node_id_from_endpoint("msm1-omlx-live") == "msm1"
     assert node_id_from_endpoint(" msm1 ") == "msm1"

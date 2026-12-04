@@ -10,6 +10,7 @@ The daily report still walks the mappings field by field; it reads the rules fro
 from __future__ import annotations
 
 import json
+import math
 from collections.abc import Mapping
 from dataclasses import dataclass
 from datetime import datetime
@@ -141,8 +142,18 @@ def is_failure(record: Mapping[str, object]) -> bool:
 
     This is the number `edge usage` and `usage report` publish, so the two cannot drift.
     """
-    status_code = record.get("status_code")
-    return is_cluster_failure(record) or (isinstance(status_code, int) and status_code >= 400)
+    status_code = as_non_negative_int(record.get("status_code"))
+    return is_cluster_failure(record) or (status_code is not None and status_code >= 400)
+
+
+def as_non_negative_int(raw: object) -> int | None:
+    """Accept ints and finite floats; oMLX reports sizes as either."""
+    if isinstance(raw, bool) or not isinstance(raw, (int, float)):
+        return None
+    if isinstance(raw, float) and not math.isfinite(raw):
+        return None
+    value = int(raw)
+    return value if value >= 0 else None
 
 
 def node_id_from_endpoint(raw: object) -> str:

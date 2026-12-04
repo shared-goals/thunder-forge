@@ -25,7 +25,7 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from thunder_forge.cluster.access_log import is_cluster_failure, node_id_from_endpoint
+from thunder_forge.cluster.access_log import as_non_negative_int, is_cluster_failure, node_id_from_endpoint
 from thunder_forge.cluster.artifacts import (
     ArtifactDownloadPlan,
     ArtifactPresence,
@@ -112,7 +112,6 @@ from thunder_forge.cluster.remote_cache import (
 from thunder_forge.cluster.ssh import ssh_run
 from thunder_forge.cluster.status import normalize_model_statuses
 from thunder_forge.cluster.usage import (
-    as_non_negative_int,
     extract_hot_loaded_models,
     parse_timestamp,
     resolve_usage_period,
