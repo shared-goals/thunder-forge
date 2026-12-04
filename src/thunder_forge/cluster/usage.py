@@ -16,6 +16,9 @@ from pathlib import Path
 _DEFAULT_MODELS_EXCLUDED_FROM_USAGE = {"markitdown"}
 # Rejected key or scanner traffic carries this pseudo-identity; it is not a client.
 _UNAUTHENTICATED_CLIENT_ID = "unauthenticated"
+# Residual bucket for a record the edge could not attribute to a node: it is not a node, and it is not
+# a session's last known node either.
+_UNKNOWN_NODE = "unknown"
 # Sliding window of Olla sticky sessions. The generated Olla config writes this number and cold/warm
 # accounting reads it, so the constant lives here: the aggregator stays importable without config.
 # One day: the window has to survive an ordinary pause between turns of the same conversation, not
@@ -229,22 +232,22 @@ def _request_start_key(payload: dict[str, object]) -> tuple[bool, datetime]:
     return False, timestamp - timedelta(milliseconds=latency_ms)
 
 
-def _cold_reason(session_key: str, node_id: str, previous_node: str | None) -> str:
-    """Return why a session turn cannot reuse the node's prefix cache, or "" when it can.
+def _cold_reason(session_key: str, node_id: str, previous_node: str | None) -> str | None:
+    """Return why a session turn cannot reuse the node's prefix cache, or None when it can.
 
     The log already records the node each turn actually landed on, so affinity is observed and not
-    inferred from the router's idle window. A missing attribution on either side leaves nothing to
-    compare, and an unproven reuse counts as cold rather than as a guess.
+    inferred from the router's idle window. `previous_node` is the last node that actually served the
+    session, so it is never the residual bucket; a turn with no attribution is cold on its own.
     """
     if not session_key:
         return "no_session_id"
     if previous_node is None:
         return "first_turn"
-    if node_id == "unknown" or previous_node == "unknown":
+    if node_id == _UNKNOWN_NODE:
         return "unknown_node"
     if node_id != previous_node:
         return "node_changed"
-    return ""
+    return None
 
 
 def is_cluster_failure(record: dict[str, object]) -> bool:
@@ -503,7 +506,7 @@ def summarize_daily_usage(
             failures_total += 1
         # Records without an endpoint attribution still count; the residual bucket makes
         # the breakdown add up to requests.total instead of hiding them.
-        node_id = _derive_node_id_from_olla_endpoint(payload.get("olla_endpoint")).strip() or "unknown"
+        node_id = _derive_node_id_from_olla_endpoint(payload.get("olla_endpoint")).strip() or _UNKNOWN_NODE
 
         model = payload.get("model")
         model_name = model.strip() if isinstance(model, str) else ""
@@ -548,7 +551,7 @@ def summarize_daily_usage(
         reason = _cold_reason(session_key, node_id, last_node_by_session.get(session_key))
         if reason:
             cold_reasons[reason] += 1
-        if session_key and node_id != "unknown":
+        if session_key and node_id != _UNKNOWN_NODE:
             last_node_by_session[session_key] = node_id
         cache_kind = "cold" if reason else "warm"
         cache_by_hour[hour_bucket][cache_kind] += 1

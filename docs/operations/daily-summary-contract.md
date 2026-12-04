@@ -167,12 +167,13 @@ A request counts as cold when any of these holds:
 2. it is the first request of that `sticky_id` inside the reported period;
 3. the node it landed on is not the node that last served that `sticky_id` - the session lost its
    affinity and its prefix stayed behind on the previous node;
-4. the edge recorded no `olla_endpoint` for it or for the last served turn - nothing to compare, so the
-   reuse is unproven and the turn counts as cold.
+4. the edge recorded no `olla_endpoint` for it - nothing to compare, so the reuse is unproven and the
+   turn counts as cold.
 
 The node comes from the `olla_endpoint` the edge records for every request it routes. `cache.ttl_seconds`
-is published for context only: the router's idle window explains why a turn may land elsewhere, but it no
-longer decides the split, because a session can come back to the same node after any pause.
+is published for context only: the router's idle window explains why a turn may land elsewhere, and the
+dashboard names it beside the share, but it no longer decides the split, because a session can come back
+to the same node after any pause.
 
 `cache.cold_reasons` counts the reason of every cold turn: `no_session_id`, `first_turn`, `node_changed`,
 `unknown_node`. The reasons sum to `cache.total.cold`, so a share can be traced to its cause instead of
@@ -193,8 +194,8 @@ Boundaries of the definition:
 - the last served turn belongs to the `sticky_id`, not to the client: two clients behind one shared
   session id share one history, so `cache.by_client` follows the session, not the caller;
 - a turn with no `olla_endpoint` - a rejected key, a refused request, or an upstream that never
-  answered - does not become the session's last node: it never reached a node, so it cannot have
-  evicted the prefix the session left behind;
+  answered - is cold on its own, and it does not become the session's last node: it never reached a
+  node, so it cannot have evicted the prefix the session left behind;
 - the split measures affinity, not observed cache state: a session that lands on the same node can still
   miss, because the node may have evicted its prefix, so read the cold share as a lower bound on cache
   misses and `unknown_node` as the share the edge could not attribute at all;

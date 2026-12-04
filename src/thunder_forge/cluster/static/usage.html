@@ -204,6 +204,7 @@ async function load() {
   el("coldNote").textContent = "cold share of edge-log requests, not a count \u00b7 cold: no session id, "
     + "first turn of a session, a different node than the session last used, or no node attribution"
     + reasonText
+    + (cache.ttl_seconds ? " \u00b7 session window " + cache.ttl_seconds + " s (context, not the rule)" : "")
     + " \u00b7 sessionless clients always read cold, check per-client split"
     + " \u00b7 node load and memory stay cluster-wide";
 
