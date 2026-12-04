@@ -8,7 +8,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        regexp_extract(olla_endpoint, '^(.+?)-omlx-', 1) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -27,7 +27,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        regexp_extract(olla_endpoint, '^(.+?)-omlx-', 1) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -47,7 +47,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        regexp_extract(olla_endpoint, '^(.+?)-omlx-', 1) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -100,7 +100,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        regexp_extract(olla_endpoint, '^(.+?)-omlx-', 1) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -120,7 +120,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        regexp_extract(olla_endpoint, '^(.+?)-omlx-', 1) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
