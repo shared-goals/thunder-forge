@@ -151,7 +151,7 @@ def is_failure(record: Mapping[str, object], *, status_floor: int = 400) -> bool
 
 
 def as_non_negative_int(raw: object) -> int | None:
-    """Coerce a record field to a non-negative int, or None when it is not a number."""
+    """Coerce a JSON field to a non-negative int, or None when it is not a number."""
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
     if isinstance(raw, float) and not math.isfinite(raw):

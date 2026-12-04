@@ -211,6 +211,25 @@ def test_usage_check_counts_a_stream_abort_and_ignores_a_client_abort(tmp_path: 
     assert payload["failures"] == 1
 
 
+def test_usage_check_reads_a_status_the_way_the_report_does(tmp_path: Path, monkeypatch) -> None:
+    """A re-exported 500.0 is a request and a failure; a bool or a negative is not a status at all."""
+    records = [
+        {**_record(200, 1), "status_code": 500.0},
+        {**_record(200, 2), "status_code": True},
+        {**_record(200, 3), "status_code": -1},
+        _record(200, 4),
+    ]
+    _repo_with_access_log(tmp_path, monkeypatch, records)
+
+    result = runner.invoke(app, ["usage", "check", "--window", "1h", "--json"])
+
+    assert result.exit_code == 0, result.output
+    payload = json.loads(result.stdout)
+    assert payload["requests"] == 2
+    assert payload["failures"] == 1
+    assert payload["statuses"] == {"500": 1, "200": 1}
+
+
 @pytest.mark.parametrize(("window", "seconds"), [("30s", 30), ("15m", 900), ("2h", 7200)])
 def test_usage_check_window_units(tmp_path: Path, monkeypatch, window: str, seconds: int) -> None:
     _repo_with_access_log(tmp_path, monkeypatch, [_record(200, 1)])
