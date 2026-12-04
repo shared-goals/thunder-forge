@@ -233,22 +233,25 @@ def _request_start_key(payload: dict[str, object]) -> tuple[bool, datetime]:
     return False, timestamp - timedelta(milliseconds=latency_ms)
 
 
-def _cold_reason(session_key: str, node_id: str, session_nodes: dict[str, str | None]) -> str | None:
+def _cold_reason(
+    session_key: str,
+    current_node: str | None,
+    session_nodes: dict[str, str | None],
+) -> str | None:
     """Return why a session turn cannot reuse the node's prefix cache, or None when it can.
 
     The log already records the node each turn actually landed on, so affinity is observed and not
-    inferred from the router's idle window. `session_nodes` holds, per session, the last node that
-    actually served it - None while no turn of that session has been attributed - and membership is
-    what says the session has been seen in this period.
+    inferred from the router's idle window. A node is None when there is none to speak of: the current
+    turn carried no attribution, or no turn of the session has been attributed yet.
     """
     if not session_key:
         return "no_session_id"
     if session_key not in session_nodes:
         return "first_turn"
     previous_node = session_nodes[session_key]
-    if node_id == _UNKNOWN_NODE or previous_node is None:
+    if current_node is None or previous_node is None:
         return "unknown_node"
-    if node_id != previous_node:
+    if current_node != previous_node:
         return "node_changed"
     return None
 
@@ -458,11 +461,9 @@ def summarize_daily_usage(
     cold_reasons: Counter[str] = Counter()
     cache_latency_values: dict[str, list[int]] = _empty_cache_latency()
     cache_latency_values_by_hour: dict[str, dict[str, list[int]]] = defaultdict(_empty_cache_latency)
-    # Tracked after the period and client filters, so the first kept request of a session is cold.
-    # The value is the last node that actually served the session: a turn with no attribution never
-    # reached a node, so it cannot evict the prefix the session left somewhere else.
-    # Per session: the node that last actually served it, None while no turn of it has been
-    # attributed. Membership marks the session as seen, which is also what makes its first turn cold.
+    # Per session: the node that last actually served it, or None while no turn of it has been
+    # attributed. Membership marks the session as seen, and the filters above run first, so the split
+    # sees only the scope it reports on.
     session_nodes: dict[str, str | None] = {}
     excluded_model_names = _normalize_excluded_models(excluded_models)
     selected_clients = {item.strip() for item in client_ids or [] if item and item.strip()} or None
@@ -553,15 +554,16 @@ def summarize_daily_usage(
         if started_at is None:
             # No start time: the turn cannot be placed in time, so it stays outside the split.
             continue
-        reason = _cold_reason(session_key, node_id, session_nodes)
+        # A turn with no attribution never reached a node, so it cannot become the session's last node:
+        # the prefix stays where the session left it.
+        current_node = None if node_id == _UNKNOWN_NODE else node_id
+        reason = _cold_reason(session_key, current_node, session_nodes)
         if reason:
             cold_reasons[reason] += 1
         if session_key:
-            # A turn with no attribution never reached a node, so it cannot become the session's last
-            # node: the prefix stays where the session left it.
             session_nodes.setdefault(session_key, None)
-            if node_id != _UNKNOWN_NODE:
-                session_nodes[session_key] = node_id
+            if current_node is not None:
+                session_nodes[session_key] = current_node
         cache_kind = "cold" if reason else "warm"
         cache_by_hour[hour_bucket][cache_kind] += 1
         cache_by_client[client_id][cache_kind] += 1

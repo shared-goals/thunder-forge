@@ -178,8 +178,8 @@ to the same node after any pause.
 `cache.cold_reasons` counts the reason of every cold turn: `no_session_id`, `first_turn`, `node_changed`,
 `unknown_node`. The reasons sum to `cache.total.cold`, so a share can be traced to its cause instead of
 being taken on faith. When more than one rule holds, the reason names the earliest rule in the list
-above, and `first_turn` is counted once per session: it counts the sessions opened in the period, not
-the turns that happened to arrive before the session was ever attributed to a node.
+above, and `first_turn` is counted once per session: it counts the sessions opened by a dated turn in
+the period, not the turns that happened to arrive before the session was ever attributed to a node.
 
 `unknown_node` therefore covers both sides of a comparison that has no node in it: a turn that carries no
 attribution of its own, and a turn that is attributed but has no attributed predecessor in the session, so
@@ -193,8 +193,9 @@ Boundaries of the definition:
 - the period and the `?user=` filter are applied **before** counting, so a session that started before
   the period produces one cold request at its first turn inside the period;
 - a record with no readable `timestamp` stays outside the cold/warm split (the split needs a start
-  time); it still counts in `requests` and `latency_ms`, under the `unknown` hour (only reachable with
-  `period=all`), so `cache.total` can be smaller than `requests.total`;
+  time) and does not open its session either: it still counts in `requests` and `latency_ms`, under the
+  `unknown` hour (only reachable with `period=all`), so `cache.total` can be smaller than
+  `requests.total`, and the session's first dated turn is the one that carries `first_turn`;
 - a client that never sends `X-Olla-Session-ID` reads as 100% cold, because every one of its requests
   falls under rule 1 - check `cache.by_client` before reading the aggregate share;
 - the last served turn belongs to the `sticky_id`, not to the client: two clients behind one shared
