@@ -137,17 +137,19 @@ def is_cluster_failure(record: Mapping[str, object]) -> bool:
     return isinstance(error_kind, str) and error_kind not in ("", "client_aborted")
 
 
-def is_failure(record: Mapping[str, object]) -> bool:
+def is_failure(record: Mapping[str, object], *, status_floor: int = 400) -> bool:
     """True when a record is a failure on either side: an error status, or a cluster failure.
 
-    This is the number `edge usage` and `usage report` publish, so the two cannot drift.
+    This is the number `edge usage` and `usage report` publish. `status_floor` is the threshold
+    `usage check` alerts on: it raises the floor to 500 unless a caller asks to count client errors,
+    and a cluster failure is counted whatever the status.
     """
     status_code = as_non_negative_int(record.get("status_code"))
-    return is_cluster_failure(record) or (status_code is not None and status_code >= 400)
+    return is_cluster_failure(record) or (status_code is not None and status_code >= status_floor)
 
 
 def as_non_negative_int(raw: object) -> int | None:
-    """Accept ints and finite floats; oMLX reports sizes as either."""
+    """Coerce a record field to a non-negative int, or None when it is not a number."""
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
     if isinstance(raw, float) and not math.isfinite(raw):

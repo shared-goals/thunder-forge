@@ -25,7 +25,7 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from thunder_forge.cluster.access_log import as_non_negative_int, is_cluster_failure, node_id_from_endpoint
+from thunder_forge.cluster.access_log import as_non_negative_int, is_failure, node_id_from_endpoint
 from thunder_forge.cluster.artifacts import (
     ArtifactDownloadPlan,
     ArtifactPresence,
@@ -3877,12 +3877,12 @@ def usage_check(
             newest_record_at = timestamp
         if timestamp < cutoff:
             continue
-        status_code = record.get("status_code")
-        if not isinstance(status_code, int):
+        status_code = as_non_negative_int(record.get("status_code"))
+        if status_code is None:
             continue
         requests += 1
         statuses[str(status_code)] += 1
-        if is_cluster_failure(record) or status_code >= failure_floor:
+        if is_failure(record, status_floor=failure_floor):
             failures += 1
 
     failure_rate = failures / requests if requests else 0.0
