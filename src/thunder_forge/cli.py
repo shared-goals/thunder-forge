@@ -25,7 +25,12 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
-from thunder_forge.cluster.access_log import as_non_negative_int, is_failure, node_id_from_endpoint
+from thunder_forge.cluster.access_log import (
+    as_non_negative_int,
+    is_failure,
+    node_id_from_endpoint,
+    read_jsonl_records,
+)
 from thunder_forge.cluster.artifacts import (
     ArtifactDownloadPlan,
     ArtifactPresence,
@@ -247,15 +252,8 @@ def _latest_access_by_node_model(repo_root: Path, config: ClusterConfig) -> dict
     """
     latest: dict[tuple[str, str], tuple[datetime, str]] = {}
     path = _edge_access_log_path(repo_root, config, None)
-    if not path.exists():
-        return {}
-    for line in path.read_text().splitlines():
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict):
-            continue
+    records, _ = read_jsonl_records(path)
+    for record in records:
         client_id = record.get("client_id")
         model = record.get("model")
         endpoint = record.get("olla_endpoint")
