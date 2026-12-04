@@ -16,8 +16,12 @@ from pathlib import Path
 _DEFAULT_MODELS_EXCLUDED_FROM_USAGE = {"markitdown"}
 # Rejected key or scanner traffic carries this pseudo-identity; it is not a client.
 _UNAUTHENTICATED_CLIENT_ID = "unauthenticated"
-# Sliding window of Olla sticky sessions. The generated Olla config writes this number and cold/warm
-# accounting reads it, so the constant lives here: the aggregator stays importable without config.
+# Residual bucket for a record the edge could not attribute to a node: it is not a node, and it is not
+# a session's last known node either.
+_UNKNOWN_NODE = "unknown"
+# Sliding window of Olla sticky sessions. The generated Olla config writes this number and the usage
+# payload publishes it as context; the cold/warm split reads the node each turn landed on, not this
+# window. The constant lives here so the aggregator stays importable without config.
 # One day: the window has to survive an ordinary pause between turns of the same conversation, not
 # only the seconds between two consecutive requests. A session that returns inside the window keeps
 # its pinned node and therefore its node-local prefix cache.
@@ -229,13 +233,27 @@ def _request_start_key(payload: dict[str, object]) -> tuple[bool, datetime]:
     return False, timestamp - timedelta(milliseconds=latency_ms)
 
 
-def _is_cold(started: datetime, previous: datetime | None) -> bool:
-    """True when a session turn cannot reuse the node's prefix cache.
+def _cold_reason(
+    session_key: str,
+    current_node: str | None,
+    session_nodes: dict[str, str | None],
+) -> str | None:
+    """Return why a session turn cannot reuse the node's prefix cache, or None when it can.
 
-    No previous turn in the period means no gap to rely on; a gap longer than the sticky TTL means
-    affinity already expired.
+    The log already records the node each turn actually landed on, so affinity is observed and not
+    inferred from the router's idle window. A node is None when there is none to speak of: the current
+    turn carried no attribution, or no turn of the session has been attributed yet.
     """
-    return previous is None or (started - previous).total_seconds() > DEFAULT_STICKY_IDLE_TTL_SECONDS
+    if not session_key:
+        return "no_session_id"
+    if session_key not in session_nodes:
+        return "first_turn"
+    previous_node = session_nodes[session_key]
+    if current_node is None or previous_node is None:
+        return "unknown_node"
+    if current_node != previous_node:
+        return "node_changed"
+    return None
 
 
 def is_cluster_failure(record: dict[str, object]) -> bool:
@@ -322,6 +340,7 @@ class DailyUsageSummary:
     cache_total: CacheBucket = field(default_factory=CacheBucket)
     cache_by_hour: dict[str, CacheBucket] = field(default_factory=dict)
     cache_by_client: dict[str, CacheBucket] = field(default_factory=dict)
+    cache_cold_reasons: dict[str, int] = field(default_factory=dict)
     cache_latency_total: CacheLatency = field(default_factory=CacheLatency)
     cache_latency_by_hour: dict[str, CacheLatency] = field(default_factory=dict)
     peak_concurrency_by_hour: dict[str, int] = field(default_factory=dict)
@@ -379,6 +398,9 @@ class DailyUsageSummary:
             "cache": {
                 "ttl_seconds": DEFAULT_STICKY_IDLE_TTL_SECONDS,
                 "total": self.cache_total.to_json_dict(),
+                # Why the cold turns are cold. `no_session_id` is a client that sends no session id,
+                # `unknown_node` a record the edge could not attribute to a node.
+                "cold_reasons": self.cache_cold_reasons,
                 "by_hour": {hour: bucket.to_json_dict() for hour, bucket in self.cache_by_hour.items()},
                 "by_client": {client: bucket.to_json_dict() for client, bucket in self.cache_by_client.items()},
                 "latency": {
@@ -436,10 +458,13 @@ def summarize_daily_usage(
     intervals_by_hour: dict[str, list[tuple[datetime, datetime]]] = defaultdict(list)
     cache_by_hour: dict[str, Counter[str]] = defaultdict(Counter)
     cache_by_client: dict[str, Counter[str]] = defaultdict(Counter)
+    cold_reasons: Counter[str] = Counter()
     cache_latency_values: dict[str, list[int]] = _empty_cache_latency()
     cache_latency_values_by_hour: dict[str, dict[str, list[int]]] = defaultdict(_empty_cache_latency)
-    # Tracked after the period and client filters, so the first kept request of a session is cold.
-    last_seen_by_session: dict[str, datetime] = {}
+    # Per session: the node that last actually served it, or None while no turn of it has been
+    # attributed. Membership marks the session as seen, and the filters above run first, so the split
+    # sees only the scope it reports on.
+    session_nodes: dict[str, str | None] = {}
     excluded_model_names = _normalize_excluded_models(excluded_models)
     selected_clients = {item.strip() for item in client_ids or [] if item and item.strip()} or None
     seen_clients: set[str] = set()
@@ -487,7 +512,7 @@ def summarize_daily_usage(
             failures_total += 1
         # Records without an endpoint attribution still count; the residual bucket makes
         # the breakdown add up to requests.total instead of hiding them.
-        node_id = _derive_node_id_from_olla_endpoint(payload.get("olla_endpoint")).strip() or "unknown"
+        node_id = _derive_node_id_from_olla_endpoint(payload.get("olla_endpoint")).strip() or _UNKNOWN_NODE
 
         model = payload.get("model")
         model_name = model.strip() if isinstance(model, str) else ""
@@ -529,15 +554,23 @@ def summarize_daily_usage(
         if started_at is None:
             # No start time: the turn cannot be placed in time, so it stays outside the split.
             continue
-        if not session_key:
-            # Rule 1: least-connections may pick another node on every turn.
-            cold = True
-        else:
-            previous_started_at = last_seen_by_session.get(session_key)
-            cold = _is_cold(started_at, previous_started_at)
-            # Records arrive sorted by start, so the window only moves forward.
-            last_seen_by_session[session_key] = started_at
-        cache_kind = "cold" if cold else "warm"
+        # A turn with no attribution never reached a node, so it cannot become the session's last node:
+        # the prefix stays where the session left it.
+        current_node = None if node_id == _UNKNOWN_NODE else node_id
+        # A record that never asked for inference, or was refused before it reached a node, is not a turn:
+        # a catalogue listing the edge answers itself, a browser probe, a rejected key. Like an undated
+        # record it stays out of the split, does not open a session, and still counts in `requests.*`.
+        refused_before_routing = current_node is None and status_code is not None and status_code >= 400
+        if not model_name or refused_before_routing:
+            continue
+        reason = _cold_reason(session_key, current_node, session_nodes)
+        if reason:
+            cold_reasons[reason] += 1
+        if session_key:
+            session_nodes.setdefault(session_key, None)
+            if current_node is not None:
+                session_nodes[session_key] = current_node
+        cache_kind = "cold" if reason else "warm"
         cache_by_hour[hour_bucket][cache_kind] += 1
         cache_by_client[client_id][cache_kind] += 1
         cache_latency_values[cache_kind].append(latency_ms)
@@ -717,6 +750,7 @@ def summarize_daily_usage(
         cache_total=CacheBucket.from_counts(cache_total_counts),
         cache_by_hour={hour: CacheBucket.from_counts(counts) for hour, counts in sorted(cache_by_hour.items())},
         cache_by_client=cache_by_client_payload,
+        cache_cold_reasons=_ordered_counter(cold_reasons),
         cache_latency_total=CacheLatency.from_samples(cache_latency_values),
         cache_latency_by_hour={
             hour: CacheLatency.from_samples(samples) for hour, samples in sorted(cache_latency_values_by_hour.items())
