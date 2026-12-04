@@ -13,6 +13,7 @@ import pytest
 
 from thunder_forge.cluster import edge
 from thunder_forge.cluster.config import OperationConfig
+from thunder_forge.cluster.usage import DEFAULT_STICKY_IDLE_TTL_SECONDS
 
 
 def _edge_config(tmp_path: Path, *, token: str | None) -> tuple[edge.EdgeProxyConfig, Path, Path]:
@@ -162,7 +163,7 @@ def test_usage_report_returns_latency_concurrency_and_node_metrics(tmp_path: Pat
     assert payload["requests"]["total"] == 2
     assert payload["latency_ms"]["by_hour"]["08"] == {"count": 2, "p50": 2500, "p95": 12500, "max": 12500}
     # Neither fixture record carries a session id, so both turns are cold by definition.
-    assert payload["cache"]["ttl_seconds"] == 600
+    assert payload["cache"]["ttl_seconds"] == DEFAULT_STICKY_IDLE_TTL_SECONDS
     assert payload["cache"]["total"] == {"cold": 2, "warm": 0, "cold_share": 1.0}
     assert payload["cache"]["latency"]["total"]["cold"] == {"count": 2, "p50": 2500, "p95": 12500}
     assert payload["concurrency"]["peak_by_hour"]["08"] == 2
