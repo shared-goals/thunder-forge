@@ -685,10 +685,17 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
     }
 
 
-def _turn(timestamp: str, *, endpoint: str | None, session: str = "s1", latency_ms: int = 2000) -> dict[str, object]:
+def _turn(
+    timestamp: str,
+    *,
+    endpoint: str | None,
+    session: str = "s1",
+    latency_ms: int = 2000,
+    client: str = "alice",
+) -> dict[str, object]:
     record: dict[str, object] = {
         "timestamp": timestamp,
-        "client_id": "alice",
+        "client_id": client,
         "sticky_id": session,
         "latency_ms": latency_ms,
     }
@@ -838,20 +845,8 @@ def test_summarize_daily_usage_counts_cache_inside_the_client_filter(tmp_path: P
         tmp_path,
         [
             _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", latency_ms=1000),
-            {
-                "timestamp": "2026-06-02T08:01:00+00:00",
-                "client_id": "bob",
-                "sticky_id": "s1",
-                "latency_ms": 2000,
-                "olla_endpoint": "msm1-omlx-live",
-            },
-            {
-                "timestamp": "2026-06-02T08:02:00+00:00",
-                "client_id": "bob",
-                "sticky_id": "s1",
-                "latency_ms": 3000,
-                "olla_endpoint": "msm1-omlx-live",
-            },
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live", client="bob"),
+            _turn("2026-06-02T08:02:00+00:00", endpoint="msm1-omlx-live", client="bob", latency_ms=3000),
         ],
     )
 

@@ -167,8 +167,8 @@ A request counts as cold when any of these holds:
 2. it is the first request of that `sticky_id` inside the reported period;
 3. the node it landed on is not the node that last served that `sticky_id` - the session lost its
    affinity and its prefix stayed behind on the previous node;
-4. the edge recorded no `olla_endpoint` for it - nothing to compare, so the reuse is unproven and the
-   turn counts as cold.
+4. the comparison has no node on one side - this turn carries no `olla_endpoint`, or the session has not
+   been attributed to a node yet - so the reuse is unproven and the turn counts as cold.
 
 The node comes from the `olla_endpoint` the edge records for every request it routes. `cache.ttl_seconds`
 is published for context only: the router's idle window explains why a turn may land elsewhere, and the
@@ -180,6 +180,10 @@ to the same node after any pause.
 being taken on faith. When more than one rule holds, the reason names the earliest rule in the list
 above, and `first_turn` is counted once per session: it counts the sessions opened in the period, not
 the turns that happened to arrive before the session was ever attributed to a node.
+
+`unknown_node` therefore covers both sides of a comparison that has no node in it: a turn that carries no
+attribution of its own, and a turn that is attributed but has no attributed predecessor in the session, so
+there is nothing to compare it with.
 
 The cache is per node and never shared between nodes, so a session that keeps its affinity keeps its
 prefix warm; the metric measures affinity, not model behaviour.
@@ -197,7 +201,8 @@ Boundaries of the definition:
   session id share one history, so `cache.by_client` follows the session, not the caller;
 - a turn with no `olla_endpoint` - a rejected key, a refused request, or an upstream that never
   answered - is cold on its own, and it does not become the session's last node: it never reached a
-  node, so it cannot have evicted the prefix the session left behind;
+  node, so it cannot have evicted the prefix the session left behind, and the next attributed turn is
+  compared with the last node that actually served the session;
 - the split measures affinity, not observed cache state: a session that lands on the same node can still
   miss, because the node may have evicted its prefix, so read the cold share as a lower bound on cache
   misses and `unknown_node` as the share the edge could not attribute at all;

@@ -19,8 +19,9 @@ _UNAUTHENTICATED_CLIENT_ID = "unauthenticated"
 # Residual bucket for a record the edge could not attribute to a node: it is not a node, and it is not
 # a session's last known node either.
 _UNKNOWN_NODE = "unknown"
-# Sliding window of Olla sticky sessions. The generated Olla config writes this number and cold/warm
-# accounting reads it, so the constant lives here: the aggregator stays importable without config.
+# Sliding window of Olla sticky sessions. The generated Olla config writes this number and the usage
+# payload publishes it as context; the cold/warm split reads the node each turn landed on, not this
+# window. The constant lives here so the aggregator stays importable without config.
 # One day: the window has to survive an ordinary pause between turns of the same conversation, not
 # only the seconds between two consecutive requests. A session that returns inside the window keeps
 # its pinned node and therefore its node-local prefix cache.
@@ -232,18 +233,19 @@ def _request_start_key(payload: dict[str, object]) -> tuple[bool, datetime]:
     return False, timestamp - timedelta(milliseconds=latency_ms)
 
 
-def _cold_reason(session_key: str, node_id: str, previous_node: str | None, *, first_turn: bool) -> str | None:
+def _cold_reason(session_key: str, node_id: str, session_nodes: dict[str, str | None]) -> str | None:
     """Return why a session turn cannot reuse the node's prefix cache, or None when it can.
 
     The log already records the node each turn actually landed on, so affinity is observed and not
-    inferred from the router's idle window. `first_turn` opens the session and is counted once for it;
-    `previous_node` is the last node that actually served the session, so it is never the residual
-    bucket, and its absence means the session has not been attributed yet.
+    inferred from the router's idle window. `session_nodes` holds, per session, the last node that
+    actually served it - None while no turn of that session has been attributed - and membership is
+    what says the session has been seen in this period.
     """
     if not session_key:
         return "no_session_id"
-    if first_turn:
+    if session_key not in session_nodes:
         return "first_turn"
+    previous_node = session_nodes[session_key]
     if node_id == _UNKNOWN_NODE or previous_node is None:
         return "unknown_node"
     if node_id != previous_node:
@@ -459,8 +461,9 @@ def summarize_daily_usage(
     # Tracked after the period and client filters, so the first kept request of a session is cold.
     # The value is the last node that actually served the session: a turn with no attribution never
     # reached a node, so it cannot evict the prefix the session left somewhere else.
-    last_node_by_session: dict[str, str] = {}
-    seen_sessions: set[str] = set()
+    # Per session: the node that last actually served it, None while no turn of it has been
+    # attributed. Membership marks the session as seen, which is also what makes its first turn cold.
+    session_nodes: dict[str, str | None] = {}
     excluded_model_names = _normalize_excluded_models(excluded_models)
     selected_clients = {item.strip() for item in client_ids or [] if item and item.strip()} or None
     seen_clients: set[str] = set()
@@ -550,20 +553,15 @@ def summarize_daily_usage(
         if started_at is None:
             # No start time: the turn cannot be placed in time, so it stays outside the split.
             continue
-        reason = _cold_reason(
-            session_key,
-            node_id,
-            last_node_by_session.get(session_key),
-            # Opening the session is a fact of the session, not of its attribution: an unattributed
-            # opening turn would otherwise read as first_turn on every turn until one is attributed.
-            first_turn=bool(session_key) and session_key not in seen_sessions,
-        )
+        reason = _cold_reason(session_key, node_id, session_nodes)
         if reason:
             cold_reasons[reason] += 1
         if session_key:
-            seen_sessions.add(session_key)
-        if session_key and node_id != _UNKNOWN_NODE:
-            last_node_by_session[session_key] = node_id
+            # A turn with no attribution never reached a node, so it cannot become the session's last
+            # node: the prefix stays where the session left it.
+            session_nodes.setdefault(session_key, None)
+            if node_id != _UNKNOWN_NODE:
+                session_nodes[session_key] = node_id
         cache_kind = "cold" if reason else "warm"
         cache_by_hour[hour_bucket][cache_kind] += 1
         cache_by_client[client_id][cache_kind] += 1
