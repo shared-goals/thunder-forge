@@ -557,10 +557,11 @@ def summarize_daily_usage(
         # A turn with no attribution never reached a node, so it cannot become the session's last node:
         # the prefix stays where the session left it.
         current_node = None if node_id == _UNKNOWN_NODE else node_id
-        # A record that named no model never asked for inference: a catalogue listing, or a request the
-        # edge refused before routing. Like an undated record it stays out of the split and still counts
-        # in `requests.*`.
-        if not model_name:
+        # A record that never asked for inference, or was refused before it reached a node, is not a turn:
+        # a catalogue listing the edge answers itself, a browser probe, a rejected key. Like an undated
+        # record it stays out of the split, does not open a session, and still counts in `requests.*`.
+        refused_before_routing = current_node is None and status_code is not None and status_code >= 400
+        if not model_name or refused_before_routing:
             continue
         reason = _cold_reason(session_key, current_node, session_nodes)
         if reason:

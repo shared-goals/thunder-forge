@@ -166,7 +166,8 @@ A request counts as cold when any of these holds:
    the previous prefix sits on an unknown node;
 2. it is the first request of that `sticky_id` that the split counts inside the reported period;
 3. the node it landed on is not the node that last served that `sticky_id` - the session lost its
-   affinity and its prefix stayed behind on the previous node;
+   affinity and its prefix stayed behind on the previous node - which needs the session to have a node
+   attributed already;
 4. the comparison has no node on one side - this turn carries no `olla_endpoint`, or the session has not
    been attributed to a node yet - so the reuse is unproven and the turn counts as cold.
 
@@ -192,9 +193,11 @@ Boundaries of the definition:
 
 - the period and the `?user=` filter are applied **before** counting, so a session that started before
   the period produces one cold request at its first turn inside the period;
-- a record that names no model never asked for inference - a catalogue listing, or a request the edge
-  refused before routing - so it stays outside the split the same way, and it does not open its session
-  either;
+- a record that never asked for inference, or was refused before it reached a node, is not a turn and
+  stays outside the split the same way, without opening a session: a catalogue listing the edge answers
+  itself (no model), a browser probe (no model), a rejected key or an invalid alias (a model but no
+  `olla_endpoint` and a status of 400 or above). A refusal that reached a node - a prefill-guard 507, a
+  stream that died after its headers - stays in, because it paid for a prefill;
 - `requests.by_node.unknown` and `cache.cold_reasons.unknown_node` count different things: the first counts
   every record the edge could not attribute to a node, including the ones the split leaves out, and the
   second counts only split turns whose node comparison had no node on one side;
@@ -206,10 +209,10 @@ Boundaries of the definition:
   falls under rule 1 - check `cache.by_client` before reading the aggregate share;
 - the last served turn belongs to the `sticky_id`, not to the client: two clients behind one shared
   session id share one history, so `cache.by_client` follows the session, not the caller;
-- a turn with no `olla_endpoint` - a rejected key, a refused request, or an upstream that never
-  answered - is cold on its own, and it does not become the session's last node: it never reached a
-  node, so it cannot have evicted the prefix the session left behind, and the next attributed turn is
-  compared with the last node that actually served the session;
+- a turn that is in the split without an `olla_endpoint` - an `200` answer with no attribution, or an
+  upstream that never answered - is cold on its own, and it does not become the session's last node: it
+  never reached a node, so it cannot have evicted the prefix the session left behind, and the next
+  attributed turn is compared with the last node that actually served the session;
 - the split measures affinity, not observed cache state: a session that lands on the same node can still
   miss, because the node may have evicted its prefix, so read the cold share as a lower bound on cache
   misses and `unknown_node` as the share whose node comparison could not be made;

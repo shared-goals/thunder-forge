@@ -674,6 +674,7 @@ def _turn(
     session: str = "s1",
     latency_ms: int = 2000,
     client: str = "alice",
+    status: int | None = None,
 ) -> dict[str, object]:
     record: dict[str, object] = {
         "timestamp": timestamp,
@@ -685,6 +686,8 @@ def _turn(
     }
     if endpoint is not None:
         record["olla_endpoint"] = endpoint
+    if status is not None:
+        record["status_code"] = status
     return record
 
 
@@ -914,6 +917,25 @@ def test_summarize_daily_usage_leaves_a_catalogue_listing_outside_the_split(tmp_
     summary = summarize_daily_usage(access_log, period="2026-06-02")
 
     # Counted as a request, never as a cache turn, and it does not open the session either.
+    assert summary.requests_total == 3
+    assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert summary.cache_cold_reasons == {"first_turn": 1}
+
+
+def test_summarize_daily_usage_leaves_a_refused_request_outside_the_split(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # A mistyped alias: the request names a model, but the edge answers it and no node runs it.
+            _turn("2026-06-02T08:00:00+00:00", endpoint=None, status=400),
+            _turn("2026-06-02T08:00:05+00:00", endpoint="msm1-omlx-live"),
+            _turn("2026-06-02T08:00:10+00:00", endpoint="msm1-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    # The refusal is a request, not a turn: it neither takes `first_turn` nor costs a second cold turn.
     assert summary.requests_total == 3
     assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
     assert summary.cache_cold_reasons == {"first_turn": 1}
