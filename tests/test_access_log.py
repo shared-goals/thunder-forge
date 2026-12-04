@@ -68,3 +68,23 @@ def test_reader_counts_the_lines_that_are_not_a_record(tmp_path: Path) -> None:
 
     assert [record["client_id"] for record in records] == ["client-a"]
     assert invalid_lines == 2
+
+
+def test_absent_log_reads_as_empty_rather_than_raising(tmp_path: Path) -> None:
+    """`edge usage` prints zeros for a mistyped path; the daily report exits 2 before it reads."""
+    assert read_jsonl_records(tmp_path / "absent.jsonl") == ([], 0)
+
+
+def test_a_byte_that_is_not_utf8_costs_one_line(tmp_path: Path) -> None:
+    log_path = tmp_path / "tf-edge-access.jsonl"
+    log_path.write_bytes(b'{"client_id": "client-a"}\n\xff\xfe\n')
+
+    records, invalid_lines = read_jsonl_records(log_path)
+
+    assert len(records) == 1
+    assert invalid_lines == 1
+
+
+def test_a_record_without_a_status_or_with_a_foreign_kind_is_no_failure() -> None:
+    assert is_failure({}) is False
+    assert is_failure({"status_code": 200, "error_kind": None}) is False
