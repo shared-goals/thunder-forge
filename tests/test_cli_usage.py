@@ -291,6 +291,31 @@ def test_usage_report_cli_text_formats_numbers_and_omits_consumed_breakdowns(tmp
     assert "requests_by_node_model:" not in result.stdout
     assert "consumed_ms_by_node:" not in result.stdout
     assert "consumed_ms_by_model:" not in result.stdout
+    # The text path carries the split and its reasons, so `make usage` answers the tuning question.
+    assert "cache: cold 2 warm 0 cold_share 1.0" in result.stdout
+    assert "cache_cold_reasons:" in result.stdout
+    assert "  - no_session_id: 2" in result.stdout
+
+    # A period whose records never asked for inference has no split samples, and saying "cold_share 0.0"
+    # there would read as a measured answer instead of an absent one.
+    (repo / "logs" / "tf-edge-access.jsonl").write_text(
+        json.dumps(
+            {
+                "timestamp": "2026-06-02T08:15:00+00:00",
+                "client_id": "alice",
+                "model": "",
+                "latency_ms": 3,
+                "olla_endpoint": "",
+            }
+        )
+        + "\n"
+    )
+    empty_split = runner.invoke(app, ["usage", "report"])
+
+    assert empty_split.exit_code == 0
+    assert "requests_total: 1" in empty_split.stdout
+    assert "cache: no split samples in this period" in empty_split.stdout
+    assert "cold_share" not in empty_split.stdout
 
 
 def test_usage_collect_node_metrics_writes_snapshot_jsonl(tmp_path: Path, monkeypatch) -> None:

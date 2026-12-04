@@ -125,9 +125,12 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
 - `consumed_ms.by_model`
 - `latency_ms.by_hour` (nearest-rank `p50`, `p95`, `max`, and `count` per 0-23 bucket; with
   `period=all` the buckets are hour-of-day across every retained day, not distinct days)
-- `cache.ttl_seconds` (the Olla sticky-session idle TTL the cold/warm split used: `86400` s, one day,
-  the `DEFAULT_STICKY_IDLE_TTL_SECONDS` that the generated Olla config also writes)
+- `cache.ttl_seconds` (the Olla sticky-session idle window the cluster is configured with: `86400` s, one
+  day, the `DEFAULT_STICKY_IDLE_TTL_SECONDS` that the generated Olla config also writes; it is context
+  for the cold/warm split, not its rule)
 - `cache.total`, `cache.by_hour`, `cache.by_client` (`cold`, `warm`, `cold_share` — see below)
+- `cache.cold_reasons` (`no_session_id`, `first_turn`, `node_changed`, `unknown_node`; the counts sum to
+  `cache.total.cold`)
 - `cache.latency.total` and `cache.latency.hour` (`cold` and `warm` each carry `count`, `p50`, `p95`, so
   the cold tail is read against the warm tail instead of against one merged distribution)
 - `concurrency.peak_by_hour` (maximum overlapping request intervals per 0-23 bucket; an
@@ -161,10 +164,27 @@ A request counts as cold when any of these holds:
 
 1. `sticky_id` is empty - without a session id Olla picks a node by least-connections on every turn, so
    the previous prefix sits on an unknown node;
-2. it is the first request of that `sticky_id` inside the reported period;
-3. the gap from the previous request of the same `sticky_id` exceeds `cache.ttl_seconds` - the sticky
-   affinity expired, so the next turn may have gone to another node. The gap runs between request
-   starts (`timestamp - latency_ms`), the same sliding window Olla keeps.
+2. it is the first request of that `sticky_id` that the split counts inside the reported period;
+3. the node it landed on is not the node that last served that `sticky_id` - the session lost its
+   affinity and its prefix stayed behind on the previous node - which needs the session to have a node
+   attributed already;
+4. the comparison has no node on one side - this turn carries no `olla_endpoint`, or the session has not
+   been attributed to a node yet - so the reuse is unproven and the turn counts as cold.
+
+The node comes from the `olla_endpoint` the edge records for every request it routes. `cache.ttl_seconds`
+is published for context only: the router's idle window explains why a turn may land elsewhere, and the
+dashboard names it beside the share, but it no longer decides the split, because a session can come back
+to the same node after any pause.
+
+`cache.cold_reasons` counts the reason of every cold turn: `no_session_id`, `first_turn`, `node_changed`,
+`unknown_node`. The reasons sum to `cache.total.cold`, so a share can be traced to its cause instead of
+being taken on faith. When more than one rule holds, the reason names the earliest rule in the list
+above, and `first_turn` is counted once per session: it counts the sessions opened by a dated turn in
+the period, not the turns that happened to arrive before the session was ever attributed to a node.
+
+`unknown_node` therefore covers both sides of a comparison that has no node in it: a turn that carries no
+attribution of its own, and a turn that is attributed but has no attributed predecessor in the session, so
+there is nothing to compare it with.
 
 The cache is per node and never shared between nodes, so a session that keeps its affinity keeps its
 prefix warm; the metric measures affinity, not model behaviour.
@@ -173,16 +193,32 @@ Boundaries of the definition:
 
 - the period and the `?user=` filter are applied **before** counting, so a session that started before
   the period produces one cold request at its first turn inside the period;
-- a record with no readable `timestamp` stays outside the cold/warm split (rules 2 and 3 need a start
-  time); it still counts in `requests` and `latency_ms`, under the `unknown` hour (only reachable with
-  `period=all`), so `cache.total` can be smaller than `requests.total`;
+- a record that never asked for inference, or was refused before it reached a node, is not a turn and
+  stays outside the split the same way, without opening a session: a catalogue listing the edge answers
+  itself (no model), a browser probe (no model), and any failed request the edge could not attribute to
+  a node: a rejected key, an invalid alias, a `502` it could not place, a `504` whose headers never
+  arrived (a model, no `olla_endpoint`, status 400 or above). A failure that did reach a node - a
+  prefill-guard `507`, a stream that died after its headers - stays in, because it paid for a prefill;
+- `requests.by_node.unknown` and `cache.cold_reasons.unknown_node` count different things: the first counts
+  every record the edge could not attribute to a node, including the ones the split leaves out, and the
+  second counts only split turns whose node comparison had no node on one side;
+- a record with no readable `timestamp` stays outside the cold/warm split (the split needs a start
+  time) and does not open its session either: it still counts in `requests` and `latency_ms`, under the
+  `unknown` hour (only reachable with `period=all`), so `cache.total` can be smaller than
+  `requests.total`, and the session's first dated turn is the one that carries `first_turn`;
 - a client that never sends `X-Olla-Session-ID` reads as 100% cold, because every one of its requests
   falls under rule 1 - check `cache.by_client` before reading the aggregate share;
-- the window belongs to the `sticky_id`, not to the client: two clients behind one shared session id
-  share one window, so `cache.by_client` follows the session, not the caller;
-- the split measures affinity, not observed cache state: a session that fails over inside the TTL (node
-  restart, dropped endpoint) keeps its id and therefore stays warm, even though the new node has no
-  prefix for it - read the cold share as a lower bound on cache misses;
+- the last served turn belongs to the `sticky_id`, not to the client: two clients behind one shared
+  session id share one history, so `cache.by_client` follows the session, not the caller;
+- a turn that is in the split without an `olla_endpoint` - an `200` answer with no attribution - is cold
+  on its own, and it does not become the session's last node: it never reached a node, so it cannot have
+  evicted the prefix the session left behind, and the next attributed turn is compared with the last node
+  that actually served the session;
+- the split measures affinity, not observed cache state: a session that lands on the same node can still
+  miss, because the node may have evicted its prefix, so read the cold share as a lower bound on cache
+  misses and `unknown_node` as the share whose node comparison could not be made;
+- a period whose records all fall outside the split reports no samples rather than a share of zero: the
+  CLI prints `cache: no split samples in this period`;
 - records are classified in request-start order, not file order: the edge writes a record when the
   request finishes, so a long cold turn is often logged after the short follow-up that followed it;
 - `cold_share` is a share of requests, not of time or tokens; `0.0` for a bucket with no requests;

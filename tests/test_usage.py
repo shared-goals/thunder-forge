@@ -4,7 +4,6 @@ from __future__ import annotations
 
 import json
 from datetime import UTC, datetime, timedelta
-from itertools import accumulate
 from pathlib import Path
 
 import pytest
@@ -635,13 +634,13 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
         tmp_path,
         [
             # No session id: least-connections can send each turn to another node.
-            {"timestamp": "2026-06-02T08:00:00+00:00", "client_id": "alice", "sticky_id": "", "latency_ms": 5000},
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", session="", latency_ms=5000),
             # First turn of a session pays the prefill.
-            {"timestamp": "2026-06-02T08:01:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 60000},
-            # Same session, still inside the sticky window: warm.
-            {"timestamp": "2026-06-02T08:06:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 8000},
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live", latency_ms=60000),
+            # Same session, same node: the turn reuses the node's prefix.
+            _turn("2026-06-02T08:06:00+00:00", endpoint="msm1-omlx-live", latency_ms=8000),
             # A second session starts in another hour.
-            {"timestamp": "2026-06-02T09:00:00+00:00", "client_id": "alice", "sticky_id": "s2", "latency_ms": 7000},
+            _turn("2026-06-02T09:00:00+00:00", endpoint="msm1-omlx-live", session="s2", latency_ms=7000),
         ],
     )
 
@@ -650,6 +649,8 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
 
     assert payload["cache"]["ttl_seconds"] == DEFAULT_STICKY_IDLE_TTL_SECONDS
     assert payload["cache"]["total"] == {"cold": 3, "warm": 1, "cold_share": 0.75}
+    # Why the cold turns are cold, so a tuning decision has evidence and not a share.
+    assert payload["cache"]["cold_reasons"] == {"no_session_id": 1, "first_turn": 2}
     assert payload["cache"]["by_hour"] == {
         "08": {"cold": 2, "warm": 1, "cold_share": 0.6667},
         "09": {"cold": 1, "warm": 0, "cold_share": 1.0},
@@ -666,37 +667,115 @@ def test_summarize_daily_usage_counts_a_cold_cache_on_the_first_session_turn(tmp
     }
 
 
-def test_summarize_daily_usage_marks_a_gap_beyond_the_sticky_ttl_cold(tmp_path: Path) -> None:
-    # Gaps are built from the constant so the boundary follows any change of the sticky window:
-    # TTL-1 s and exactly TTL s stay inside it (the TTL is a lower bound, not an expiry), TTL+1 s expires.
+def _turn(
+    timestamp: str,
+    *,
+    endpoint: str | None,
+    session: str = "s1",
+    latency_ms: int = 2000,
+    client: str = "alice",
+    status: int | None = None,
+) -> dict[str, object]:
+    record: dict[str, object] = {
+        "timestamp": timestamp,
+        "client_id": client,
+        "sticky_id": session,
+        "latency_ms": latency_ms,
+        # An inference turn names a model; a catalogue listing does not.
+        "model": "agent",
+    }
+    if endpoint is not None:
+        record["olla_endpoint"] = endpoint
+    if status is not None:
+        record["status_code"] = status
+    return record
+
+
+def test_summarize_daily_usage_marks_a_turn_on_another_node_cold(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live"),
+            _turn("2026-06-02T08:00:05+00:00", endpoint="msm1-omlx-live"),
+            # Affinity lost: the next turn landed on another node, so its prefix is not there.
+            _turn("2026-06-02T08:00:10+00:00", endpoint="msm3-omlx-live"),
+            _turn("2026-06-02T08:00:15+00:00", endpoint="msm3-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+    payload = summary.to_json_dict()
+
+    assert payload["cache"]["total"] == {"cold": 2, "warm": 2, "cold_share": 0.5}
+    assert payload["cache"]["cold_reasons"] == {"first_turn": 1, "node_changed": 1}
+
+
+def test_summarize_daily_usage_keeps_a_paused_turn_warm_when_the_node_did_not_change(tmp_path: Path) -> None:
     ttl = DEFAULT_STICKY_IDLE_TTL_SECONDS
     base = datetime(2026, 6, 2, 8, 0, 0, tzinfo=UTC)
-    records = [
-        # The gap runs between request starts (timestamp - latency_ms), like Olla's window.
-        {
-            "timestamp": (base + timedelta(seconds=offset_s, milliseconds=2000)).isoformat(),
-            "client_id": "alice",
-            "sticky_id": "s1",
-            "latency_ms": 2000,
-        }
-        for offset_s in accumulate((0, ttl - 1, ttl, ttl + 1))
-    ]
-    access_log = _access_log(tmp_path, records)
+    access_log = _access_log(
+        tmp_path,
+        [
+            # A pause longer than the configured window no longer decides the split on its own: the
+            # node attribution says this turn really did land where the prefix was.
+            _turn((base).isoformat(), endpoint="msm2-omlx-live"),
+            _turn((base + timedelta(seconds=ttl + 60)).isoformat(), endpoint="msm2-omlx-live"),
+        ],
+    )
 
-    # The boundary sequence spans several days when the window is a day long, so keep the whole log.
     summary = summarize_daily_usage(access_log, period="all")
 
-    assert summary.cache_total.to_json_dict() == {"cold": 2, "warm": 2, "cold_share": 0.5}
+    assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert summary.cache_cold_reasons == {"first_turn": 1}
+
+
+def test_summarize_daily_usage_counts_an_unattributed_node_cold(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live"),
+            # A refusal never reached a node, so the edge recorded no attribution: reuse is unproven.
+            _turn("2026-06-02T08:00:05+00:00", endpoint=None),
+            # The next turn returns to the node of the last attributed turn.
+            _turn("2026-06-02T08:00:10+00:00", endpoint="msm1-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    assert summary.cache_total.to_json_dict() == {"cold": 2, "warm": 1, "cold_share": 0.6667}
+    assert summary.cache_cold_reasons == {"first_turn": 1, "unknown_node": 1}
+
+
+def test_summarize_daily_usage_opens_an_unattributed_session_once(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # The session opens on a turn the edge could not attribute; it is still the opening turn.
+            _turn("2026-06-02T08:00:00+00:00", endpoint=None),
+            # The session now has a history, but still nothing to compare.
+            _turn("2026-06-02T08:00:05+00:00", endpoint=None),
+            # First attributed turn: no node to compare against yet.
+            _turn("2026-06-02T08:00:10+00:00", endpoint="msm2-omlx-live"),
+            _turn("2026-06-02T08:00:15+00:00", endpoint="msm2-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    # `first_turn` counts sessions opened, not turns that happened to arrive before an attribution.
+    assert summary.cache_cold_reasons == {"first_turn": 1, "unknown_node": 2}
+    assert summary.cache_total.to_json_dict() == {"cold": 3, "warm": 1, "cold_share": 0.75}
 
 
 def test_summarize_daily_usage_classifies_an_out_of_order_log_in_start_order(tmp_path: Path) -> None:
     access_log = _access_log(
         tmp_path,
         [
-            {"timestamp": "2026-06-02T08:10:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 1000},
+            _turn("2026-06-02T08:10:00+00:00", endpoint="msm1-omlx-live", latency_ms=1000),
             # An older line arriving later must not take the cold turn away from the real first request.
-            {"timestamp": "2026-06-02T08:00:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 1000},
-            {"timestamp": "2026-06-02T08:11:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 1000},
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", latency_ms=1000),
+            _turn("2026-06-02T08:11:00+00:00", endpoint="msm1-omlx-live", latency_ms=1000),
         ],
     )
 
@@ -712,8 +791,8 @@ def test_summarize_daily_usage_classifies_overlapping_requests_by_start(tmp_path
         tmp_path,
         [
             # The edge logs at completion, so the 54 s cold prefill lands *after* its own follow-up.
-            {"timestamp": "2026-06-02T08:00:02+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 1000},
-            {"timestamp": "2026-06-02T08:00:54+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 54000},
+            _turn("2026-06-02T08:00:02+00:00", endpoint="msm1-omlx-live", latency_ms=1000),
+            _turn("2026-06-02T08:00:54+00:00", endpoint="msm1-omlx-live", latency_ms=54000),
         ],
     )
 
@@ -733,13 +812,19 @@ def test_summarize_daily_usage_leaves_a_record_without_a_start_outside_the_split
             {"timestamp": "not-a-timestamp", "client_id": "alice", "sticky_id": "s1", "latency_ms": 100},
             # A session-less turn with the same handicap is outside the split too.
             {"timestamp": "not-a-timestamp", "client_id": "alice", "sticky_id": "", "latency_ms": 300},
-            {"timestamp": "2026-06-02T08:00:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 200},
+            {
+                "timestamp": "2026-06-02T08:00:00+00:00",
+                "client_id": "alice",
+                "sticky_id": "s1",
+                "latency_ms": 200,
+                "model": "agent",
+            },
         ],
     )
 
     summary = summarize_daily_usage(access_log, period="all")
 
-    # Rules 2 and 3 need a start time, so the unreadable turn is counted but not classified.
+    # Rules that need a start time leave the unreadable turn counted but unclassified.
     assert summary.requests_total == 3
     assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 0, "cold_share": 1.0}
     assert "unknown" not in summary.cache_by_hour
@@ -752,9 +837,9 @@ def test_summarize_daily_usage_counts_cache_inside_the_client_filter(tmp_path: P
     access_log = _access_log(
         tmp_path,
         [
-            {"timestamp": "2026-06-02T08:00:00+00:00", "client_id": "alice", "sticky_id": "s1", "latency_ms": 1000},
-            {"timestamp": "2026-06-02T08:01:00+00:00", "client_id": "bob", "sticky_id": "s1", "latency_ms": 2000},
-            {"timestamp": "2026-06-02T08:02:00+00:00", "client_id": "bob", "sticky_id": "s1", "latency_ms": 3000},
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", latency_ms=1000),
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live", client="bob"),
+            _turn("2026-06-02T08:02:00+00:00", endpoint="msm1-omlx-live", client="bob", latency_ms=3000),
         ],
     )
 
@@ -766,3 +851,108 @@ def test_summarize_daily_usage_counts_cache_inside_the_client_filter(tmp_path: P
     assert only_bob.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
     assert only_bob.cache_by_client["bob"].to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
     assert only_bob.cache_by_hour["08"].to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+
+
+def test_summarize_daily_usage_cold_reasons_partition_the_cold_turns(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # One turn of every kind the report knows, so the partition is checked against all of them.
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", session=""),  # no session id
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live"),  # first turn
+            _turn("2026-06-02T08:02:00+00:00", endpoint="msm1-omlx-live"),  # warm
+            _turn("2026-06-02T08:03:00+00:00", endpoint="msm3-omlx-live"),  # node changed
+            _turn("2026-06-02T08:04:00+00:00", endpoint=None),  # unattributed
+            _turn("2026-06-02T08:05:00+00:00", endpoint="msm3-omlx-live"),  # warm again
+        ],
+    )
+
+    payload = summarize_daily_usage(access_log, period="2026-06-02").to_json_dict()
+    cache = payload["cache"]
+    reasons = cache["cold_reasons"]
+
+    assert reasons == {"no_session_id": 1, "first_turn": 1, "node_changed": 1, "unknown_node": 1}
+    # Published invariant: every cold turn carries exactly one reason, so the counts partition them.
+    assert sum(reasons.values()) == cache["total"]["cold"] == 4
+    assert cache["total"]["warm"] == 2
+
+
+def test_summarize_daily_usage_shares_one_session_between_two_clients(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", client="alice"),
+            # Same session id from another caller: the history belongs to the session, not the client.
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live", client="bob"),
+        ],
+    )
+
+    payload = summarize_daily_usage(access_log, period="2026-06-02").to_json_dict()
+
+    assert payload["cache"]["total"] == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert payload["cache"]["by_client"] == {
+        "alice": {"cold": 1, "warm": 0, "cold_share": 1.0},
+        "bob": {"cold": 0, "warm": 1, "cold_share": 0.0},
+    }
+
+
+def test_summarize_daily_usage_leaves_a_catalogue_listing_outside_the_split(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # The edge answers a catalogue listing itself: no model, no node, nothing to cache.
+            {
+                "timestamp": "2026-06-02T08:00:00+00:00",
+                "client_id": "alice",
+                "sticky_id": "s1",
+                "latency_ms": 3,
+                "model": "",
+                "olla_endpoint": "",
+            },
+            _turn("2026-06-02T08:00:01+00:00", endpoint="msm1-omlx-live"),
+            _turn("2026-06-02T08:01:00+00:00", endpoint="msm1-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    # Counted as a request, never as a cache turn, and it does not open the session either.
+    assert summary.requests_total == 3
+    assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert summary.cache_cold_reasons == {"first_turn": 1}
+
+
+def test_summarize_daily_usage_leaves_a_refused_request_outside_the_split(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # A mistyped alias: the request names a model, but the edge answers it and no node runs it.
+            _turn("2026-06-02T08:00:00+00:00", endpoint=None, status=400),
+            _turn("2026-06-02T08:00:05+00:00", endpoint="msm1-omlx-live"),
+            _turn("2026-06-02T08:00:10+00:00", endpoint="msm1-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    # The refusal is a request, not a turn: it neither takes `first_turn` nor costs a second cold turn.
+    assert summary.requests_total == 3
+    assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert summary.cache_cold_reasons == {"first_turn": 1}
+
+
+def test_summarize_daily_usage_counts_a_failure_that_reached_a_node(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # A prefill-guard 507 comes back from the node with an endpoint: it paid for a prefill, so it
+            # is a turn, unlike a failure the edge refused before routing.
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", status=507),
+            _turn("2026-06-02T08:00:05+00:00", endpoint="msm1-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert summary.cache_cold_reasons == {"first_turn": 1}

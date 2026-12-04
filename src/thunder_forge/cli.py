@@ -3744,6 +3744,16 @@ def usage_report(
     _print_mapping("requests_by_node", summary.requests_by_node)
     _print_mapping("requests_by_model", summary.requests_by_model)
     _print_mapping("requests_by_status", summary.requests_by_status)
+    if summary.cache_total.cold + summary.cache_total.warm == 0:
+        # A period with no split samples has no share: report the absence, not 0%.
+        typer.echo("cache: no split samples in this period")
+    else:
+        share = summary.cache_total.to_json_dict()["cold_share"]
+        typer.echo(
+            f"cache: cold {_fmt_number(summary.cache_total.cold)} warm {_fmt_number(summary.cache_total.warm)}"
+            f" cold_share {share}"
+        )
+    _print_mapping("cache_cold_reasons", summary.cache_cold_reasons)
     typer.echo("requests_by_hour:")
     if not summary.requests_by_hour:
         typer.echo("  []")
