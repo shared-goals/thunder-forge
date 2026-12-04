@@ -939,3 +939,20 @@ def test_summarize_daily_usage_leaves_a_refused_request_outside_the_split(tmp_pa
     assert summary.requests_total == 3
     assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
     assert summary.cache_cold_reasons == {"first_turn": 1}
+
+
+def test_summarize_daily_usage_counts_a_failure_that_reached_a_node(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # A prefill-guard 507 comes back from the node with an endpoint: it paid for a prefill, so it
+            # is a turn, unlike a failure the edge refused before routing.
+            _turn("2026-06-02T08:00:00+00:00", endpoint="msm1-omlx-live", status=507),
+            _turn("2026-06-02T08:00:05+00:00", endpoint="msm1-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    assert summary.cache_total.to_json_dict() == {"cold": 1, "warm": 1, "cold_share": 0.5}
+    assert summary.cache_cold_reasons == {"first_turn": 1}
