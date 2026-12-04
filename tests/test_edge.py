@@ -1136,3 +1136,23 @@ def test_summarize_edge_usage_counts_a_cluster_failure_whatever_the_status(tmp_p
     assert summary.requests_total == 4
     # The old rule counted the 502 row and missed the 200 one; both are one failure now.
     assert summary.clients[0].failures == 2
+
+
+def test_summarize_edge_usage_counts_a_statusless_row_as_a_request(tmp_path) -> None:
+    """`edge usage` has no status histogram: a row without a status is a request, not a failure."""
+    log_path = tmp_path / "tf-edge-access.jsonl"
+    log_path.write_text(
+        "\n".join(
+            json.dumps(record)
+            for record in [
+                {"client_id": "client-a", "model": "agent", "latency_ms": 10},
+                {"client_id": "client-a", "model": "agent", "status_code": 200, "latency_ms": 10},
+            ]
+        )
+        + "\n"
+    )
+
+    summary = summarize_edge_usage(log_path)
+
+    assert summary.requests_total == 2
+    assert summary.clients[0].failures == 0

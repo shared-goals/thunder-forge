@@ -17,7 +17,8 @@ from datetime import datetime
 from pathlib import Path
 
 # Olla routes to a node through a `<node>-omlx-<lane>` endpoint label; the node id is the part before it.
-# The DuckDB recipes derive the same node with '^(.+?)-omlx-'; change one, change the other.
+# The DuckDB recipes derive the same node with regexp_extract(trim(olla_endpoint), '^(.+?)-omlx-');
+# change one, change the other.
 _NODE_LABEL_MARKER = "-omlx-"
 
 

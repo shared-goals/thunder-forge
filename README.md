@@ -473,7 +473,9 @@ A record counts as a failure when `status_code >= 500`, when `--include-client-e
 to `>= 400`, or when it carries a cluster `error_kind` — the same `error_kind` rule `usage report` counts
 with, so a stream that died after its headers (`502`/`504` with `error_kind: stream_aborted`) is a
 failure here too. A `client_aborted` row drops the kind only: a hang-up on a 2xx answer is not a
-failure, one on an error response is counted by its status, which is the client's own doing.
+failure, one on an error response is counted by its status, which is the client's own doing. A row
+with no usable `status_code` is not a request here, so its `error_kind` cannot count either, while
+`usage report` still counts that row and its cluster failure.
 `--max-failure-rate` is a ratio (`0.05` is five percent) and is rejected outside `0…1`. Below `--min-requests` (default `5`) it reports
 `insufficient data` instead of breaching — unless every request that did arrive failed, which is an
 outage, not a small sample.
