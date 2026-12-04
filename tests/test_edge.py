@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from thunder_forge.cluster.access_log import UsageRecord, build_record
 from thunder_forge.cluster.config import (
     ClusterConfig,
     Model,
@@ -17,13 +18,11 @@ from thunder_forge.cluster.config import (
     ServiceConfig,
 )
 from thunder_forge.cluster.edge import (
-    EdgeAccessLog,
     EdgeClient,
     EdgeInspectorConfig,
     EdgeModelCatalogEntry,
     EdgeProxyConfig,
     authenticate_edge_request,
-    build_edge_access_log,
     build_edge_clients_from_env,
     build_edge_status_payload,
     classify_edge_failure,
@@ -419,7 +418,7 @@ def test_session_id_is_preserved_or_empty_without_using_api_key() -> None:
 
 
 def test_access_log_contains_accounting_fields_and_no_api_key() -> None:
-    record = build_edge_access_log(
+    record = build_record(
         request_id="req-1",
         client_id="client-a",
         sticky_id="session-123",
@@ -431,7 +430,7 @@ def test_access_log_contains_accounting_fields_and_no_api_key() -> None:
         api_key="dev-secret",
     )
 
-    assert isinstance(record, EdgeAccessLog)
+    assert isinstance(record, UsageRecord)
     payload = record.to_json_dict()
     assert "timestamp" in payload
     assert isinstance(payload["timestamp"], str)
@@ -1114,3 +1113,39 @@ def test_summarize_edge_usage_groups_requests_by_client(tmp_path) -> None:
     assert client_a.endpoints == {"infer-03-omlx-live": 1}
     assert client_a.latency_ms_p50 == 10
     assert client_a.latency_ms_p95 == 30
+
+
+def test_summarize_edge_usage_counts_a_stream_that_died_after_headers(tmp_path) -> None:
+    """`edge usage` publishes the same failure rule as `usage report`, not a status check of its own."""
+    log_path = tmp_path / "tf-edge-access.jsonl"
+    log_path.write_text(
+        "\n".join(
+            [
+                json.dumps(
+                    {
+                        "client_id": "client-a",
+                        "model": "agent",
+                        "status_code": 200,
+                        "error_kind": "stream_aborted",
+                        "latency_ms": 10,
+                    }
+                ),
+                json.dumps({"client_id": "client-a", "model": "agent", "status_code": 200, "latency_ms": 10}),
+                json.dumps(
+                    {
+                        "client_id": "client-a",
+                        "model": "agent",
+                        "status_code": 200,
+                        "error_kind": "client_aborted",
+                        "latency_ms": 10,
+                    }
+                ),
+            ]
+        )
+        + "\n"
+    )
+
+    summary = summarize_edge_usage(log_path)
+
+    assert summary.requests_total == 3
+    assert summary.clients[0].failures == 1

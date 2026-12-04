@@ -6,12 +6,17 @@ summarize usage with the Thunder Forge CLI or a downstream CLI like DuckDB.
 
 from __future__ import annotations
 
-import json
 import math
 from collections import Counter, defaultdict
 from dataclasses import dataclass, field
 from datetime import UTC, datetime, timedelta
 from pathlib import Path
+
+from thunder_forge.cluster.access_log import (
+    is_failure,
+    node_id_from_endpoint,
+    read_jsonl_records,
+)
 
 _DEFAULT_MODELS_EXCLUDED_FROM_USAGE = {"markitdown"}
 # Rejected key or scanner traffic carries this pseudo-identity; it is not a client.
@@ -47,11 +52,11 @@ def _in_period(timestamp: datetime | None, period: str | None) -> bool:
 
 def select_usage_events(log_path: Path, *, period: str | None = None) -> list[dict[str, object]]:
     """Return raw log records for one period, preserving log order."""
-    records, _ = _load_jsonl_lines(log_path)
-    return [payload for payload in records if _in_period(_parse_timestamp(payload.get("timestamp")), period)]
+    records, _ = read_jsonl_records(log_path)
+    return [payload for payload in records if _in_period(parse_timestamp(payload.get("timestamp")), period)]
 
 
-def _parse_timestamp(raw: object) -> datetime | None:
+def parse_timestamp(raw: object) -> datetime | None:
     if not isinstance(raw, str) or not raw.strip():
         return None
     value = raw.strip()
@@ -78,17 +83,6 @@ def _dense_hour_keys(observed: set[str]) -> list[str]:
     return sorted({f"{hour:02d}" for hour in range(24)} | observed)
 
 
-def _derive_node_id_from_olla_endpoint(raw: object) -> str:
-    if not isinstance(raw, str):
-        return ""
-    endpoint = raw.strip()
-    if not endpoint:
-        return ""
-    if "-omlx-" in endpoint:
-        return endpoint.split("-omlx-", 1)[0]
-    return endpoint
-
-
 def _retention_window(
     records: list[dict[str, object]], period: str | None
 ) -> tuple[str | None, datetime | None, datetime | None]:
@@ -101,7 +95,7 @@ def _retention_window(
     first_at: datetime | None = None
     last_at: datetime | None = None
     for payload in records:
-        timestamp = _parse_timestamp(payload.get("timestamp"))
+        timestamp = parse_timestamp(payload.get("timestamp"))
         if timestamp is None:
             continue
         day = timestamp.date().isoformat()
@@ -114,28 +108,6 @@ def _retention_window(
         if last_at is None or timestamp > last_at:
             last_at = timestamp
     return oldest_day, first_at, last_at
-
-
-def _load_jsonl_lines(path: Path) -> tuple[list[dict[str, object]], int]:
-    records: list[dict[str, object]] = []
-    invalid_lines = 0
-    if not path.exists():
-        return records, invalid_lines
-
-    # A log copied off a host can be cut mid-character; a decode error must not exit as a breach.
-    for line in path.read_text(encoding="utf-8", errors="replace").splitlines():
-        if not line.strip():
-            continue
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            invalid_lines += 1
-            continue
-        if not isinstance(payload, dict):
-            invalid_lines += 1
-            continue
-        records.append(payload)
-    return records, invalid_lines
 
 
 def _ordered_counter(counter: Counter[str]) -> dict[str, int]:
@@ -226,7 +198,7 @@ def _latency_core(values: list[int]) -> dict[str, int]:
 
 def _request_start_key(payload: dict[str, object]) -> tuple[bool, datetime]:
     """Sort key placing a request at its start time; an unreadable record sorts last."""
-    timestamp = _parse_timestamp(payload.get("timestamp"))
+    timestamp = parse_timestamp(payload.get("timestamp"))
     latency_ms = payload.get("latency_ms")
     if timestamp is None or not isinstance(latency_ms, int):
         return True, datetime.min.replace(tzinfo=UTC)
@@ -256,17 +228,7 @@ def _cold_reason(
     return None
 
 
-def is_cluster_failure(record: dict[str, object]) -> bool:
-    """True when the edge, not the client, failed the exchange.
-
-    A stream that died after its headers keeps `status_code: 200`, so the error kind is what says
-    the request did not complete. `client_aborted` is the client's own decision, not a failure.
-    """
-    error_kind = record.get("error_kind")
-    return isinstance(error_kind, str) and error_kind not in ("", "client_aborted")
-
-
-def _as_non_negative_int(raw: object) -> int | None:
+def as_non_negative_int(raw: object) -> int | None:
     """Accept ints and finite floats; oMLX reports sizes as either."""
     if isinstance(raw, bool) or not isinstance(raw, (int, float)):
         return None
@@ -469,14 +431,14 @@ def summarize_daily_usage(
     selected_clients = {item.strip() for item in client_ids or [] if item and item.strip()} or None
     seen_clients: set[str] = set()
 
-    records, invalid = _load_jsonl_lines(access_log_path)
+    records, invalid = read_jsonl_records(access_log_path)
     invalid_lines += invalid
     oldest_day, first_record_at, last_record_at = _retention_window(records, period)
     # The edge writes a record when the request finishes, so log order is completion order: a long
     # cold turn can be logged after the short follow-up that follows it. Classify in start order.
     records.sort(key=_request_start_key)
     for payload in records:
-        timestamp = _parse_timestamp(payload.get("timestamp"))
+        timestamp = parse_timestamp(payload.get("timestamp"))
         if not _in_period(timestamp, period):
             continue
 
@@ -503,16 +465,16 @@ def summarize_daily_usage(
 
         requests_total += 1
         consumed_ms_total += latency_ms
-        status_code = _as_non_negative_int(payload.get("status_code"))
+        status_code = as_non_negative_int(payload.get("status_code"))
         requests_by_status[str(status_code) if status_code is not None else "unknown"] += 1
         # A stream that died after its headers keeps status_code 200, so the error kind is what
         # says the request did not complete. `client_aborted` is the client's decision, not a
         # cluster failure, so it stays out of this count.
-        if is_cluster_failure(payload) or (status_code is not None and status_code >= 400):
+        if is_failure(payload):
             failures_total += 1
         # Records without an endpoint attribution still count; the residual bucket makes
         # the breakdown add up to requests.total instead of hiding them.
-        node_id = _derive_node_id_from_olla_endpoint(payload.get("olla_endpoint")).strip() or _UNKNOWN_NODE
+        node_id = node_id_from_endpoint(payload.get("olla_endpoint")) or _UNKNOWN_NODE
 
         model = payload.get("model")
         model_name = model.strip() if isinstance(model, str) else ""
@@ -613,10 +575,10 @@ def summarize_daily_usage(
     latest_node_metric_timestamp: dict[str, datetime | None] = {}
     if node_metrics_path is not None:
         node_metrics_path_str = str(node_metrics_path)
-        node_records, invalid_node_lines = _load_jsonl_lines(node_metrics_path)
+        node_records, invalid_node_lines = read_jsonl_records(node_metrics_path)
         invalid_lines += invalid_node_lines
         for payload in node_records:
-            timestamp = _parse_timestamp(payload.get("timestamp"))
+            timestamp = parse_timestamp(payload.get("timestamp"))
             if not _in_period(timestamp, period):
                 continue
             node_id = payload.get("node_id")
@@ -633,7 +595,7 @@ def summarize_daily_usage(
                     for item in raw_models
                     if isinstance(item, str) and item.strip() and _include_model_in_usage(item, excluded_model_names)
                 ]
-            hot_loaded_count = _as_non_negative_int(payload.get("hot_loaded_count"))
+            hot_loaded_count = as_non_negative_int(payload.get("hot_loaded_count"))
             if isinstance(raw_models, list):
                 hot_loaded_count = len(hot_loaded_models)
             if hot_loaded_count is None and not hot_loaded_models:
@@ -650,10 +612,10 @@ def summarize_daily_usage(
             if hot_loaded_count is not None:
                 node_hot_loaded_count[node_id] = hot_loaded_count
 
-            active_requests = _as_non_negative_int(payload.get("active_requests"))
+            active_requests = as_non_negative_int(payload.get("active_requests"))
             if active_requests is not None:
                 node_load_active[_hour_bucket(timestamp)][node_id].append(active_requests)
-            waiting_requests = _as_non_negative_int(payload.get("waiting_requests"))
+            waiting_requests = as_non_negative_int(payload.get("waiting_requests"))
             if waiting_requests is not None:
                 waiting_per_node = node_load_waiting[_hour_bucket(timestamp)]
                 waiting_per_node[node_id] = max(waiting_per_node.get(node_id, 0), waiting_requests)
@@ -665,13 +627,13 @@ def summarize_daily_usage(
                     if not isinstance(item, dict):
                         continue
                     model_id = item.get("id")
-                    actual_size = _as_non_negative_int(item.get("actual_size"))
+                    actual_size = as_non_negative_int(item.get("actual_size"))
                     if not isinstance(model_id, str) or not model_id.strip() or actual_size is None:
                         continue
                     if not _include_model_in_usage(model_id, excluded_model_names):
                         continue
                     memory_per_node[model_id.strip()] = {"actual_size": actual_size}
-                    idle_seconds = _as_non_negative_int(item.get("idle_seconds"))
+                    idle_seconds = as_non_negative_int(item.get("idle_seconds"))
                     if idle_seconds is not None:
                         # Absent means the node never reported it; do not invent 0.
                         memory_per_node[model_id.strip()]["idle_seconds"] = idle_seconds
