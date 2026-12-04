@@ -99,14 +99,19 @@ def test_a_byte_that_is_not_utf8_costs_one_line(tmp_path: Path) -> None:
 def test_the_duckdb_recipes_derive_the_node_like_the_code() -> None:
     """The recipes cannot import the rule, so a drift there is silent: `infer-03` rows vanish."""
     recipes = Path(__file__).resolve().parents[1] / "docs" / "operations" / "daily-usage-duckdb.sql"
-    patterns = set(re.findall(r"regexp_extract\(trim\(olla_endpoint\), '([^']+)'", recipes.read_text()))
+    text = recipes.read_text()
+    # One nesting level is enough here: every call wraps `trim(olla_endpoint)`.
+    calls = re.findall(r"regexp_extract\((?:[^()]|\([^()]*\))*\)", text)
 
-    assert patterns, "no node derivation left in the recipes"
-    for pattern in patterns:
-        for endpoint in ("infer-03-omlx-live", "msm1-omlx-live", "msm1 -omlx-live"):
-            match = re.match(pattern, endpoint.strip())
-            assert match is not None, (pattern, endpoint)
-            assert match.group(1).strip() == node_id_from_endpoint(endpoint), (pattern, endpoint)
-        # A label with no marker is its own node in the code and no node in the recipes, on purpose:
-        # the per-node recipes leave that row out instead of inventing a node name.
-        assert re.match(pattern, "msm1") is None
+    assert calls, "no node derivation left in the recipes"
+    for call in calls:
+        # Every recipe must read the label the code's way: trimmed in, trimmed out.
+        assert call.startswith("regexp_extract(trim(olla_endpoint), '^(.+?)-omlx-', 1)"), call
+    for endpoint in ("infer-03-omlx-live", "msm1-omlx-live", "msm1 -omlx-live"):
+        match = re.match("^(.+?)-omlx-", endpoint.strip())
+        assert match is not None, endpoint
+        # `trim(...)` outside the capture makes this the same string the code derives.
+        assert match.group(1).strip() == node_id_from_endpoint(endpoint), endpoint
+    # A label with no marker is its own node in the code and no node in the recipes, on purpose:
+    # the per-node recipes leave that row out instead of inventing a node name.
+    assert re.match("^(.+?)-omlx-", "msm1") is None

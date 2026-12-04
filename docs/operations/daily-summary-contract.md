@@ -108,7 +108,7 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
 - `requests.by_model` (`"unknown"` collects records with an empty model, such as `/v1/models`
   catalogue calls; models listed in `operations.usage.exclude_models` stay out of the breakdown)
 - `requests.by_status` (`status_code` -> count histogram; `"unknown"` when a record carries no
-  integer status)
+  non-negative numeric status — missing, a bool, a negative, or a string)
 - `requests.by_hour` (all 24 hour buckets 00-23, each bucket carries `requests`, `consumed_ms`,
   `by_model`, and `by_user` so one view answers when/what/who; hours without traffic are present
   with zeros, so a silent hour is visible)
