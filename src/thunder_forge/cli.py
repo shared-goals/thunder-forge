@@ -25,6 +25,12 @@ import yaml
 from rich.console import Console
 from rich.table import Table
 
+from thunder_forge.cluster.access_log import (
+    as_non_negative_int,
+    is_failure,
+    node_id_from_endpoint,
+    read_jsonl_records,
+)
 from thunder_forge.cluster.artifacts import (
     ArtifactDownloadPlan,
     ArtifactPresence,
@@ -56,7 +62,6 @@ from thunder_forge.cluster.edge import (
     EdgeModelCatalogEntry,
     EdgeProxyConfig,
     build_edge_clients_from_env,
-    derive_node_id_from_olla_endpoint,
     edge_api_key_from_env,
     ensure_edge_api_keys,
     run_edge_service_restart,
@@ -112,10 +117,8 @@ from thunder_forge.cluster.remote_cache import (
 from thunder_forge.cluster.ssh import ssh_run
 from thunder_forge.cluster.status import normalize_model_statuses
 from thunder_forge.cluster.usage import (
-    _as_non_negative_int,
-    _parse_timestamp,
     extract_hot_loaded_models,
-    is_cluster_failure,
+    parse_timestamp,
     resolve_usage_period,
     select_usage_events,
     summarize_daily_usage,
@@ -249,25 +252,18 @@ def _latest_access_by_node_model(repo_root: Path, config: ClusterConfig) -> dict
     """
     latest: dict[tuple[str, str], tuple[datetime, str]] = {}
     path = _edge_access_log_path(repo_root, config, None)
-    if not path.exists():
-        return {}
-    for line in path.read_text().splitlines():
-        try:
-            record = json.loads(line)
-        except json.JSONDecodeError:
-            continue
-        if not isinstance(record, dict):
-            continue
+    records, _ = read_jsonl_records(path)
+    for record in records:
         client_id = record.get("client_id")
         model = record.get("model")
         endpoint = record.get("olla_endpoint")
         timestamp = record.get("timestamp")
         if not all(isinstance(value, str) and value.strip() for value in (client_id, model, endpoint, timestamp)):
             continue
-        parsed_timestamp = _parse_timestamp(timestamp)
+        parsed_timestamp = parse_timestamp(timestamp)
         if parsed_timestamp is None:
             continue
-        node_id = derive_node_id_from_olla_endpoint(endpoint)
+        node_id = node_id_from_endpoint(endpoint)
         key = (node_id, model)
         previous = latest.get(key)
         if previous is None or parsed_timestamp > previous[0]:
@@ -338,7 +334,7 @@ def _collect_node_metric_snapshots(config: ClusterConfig, *, timeout: float) -> 
         for runtime_id, status in sorted(health.model_statuses.items()):
             if not isinstance(status, dict) or status.get("loaded") is not True:
                 continue
-            actual_size = _as_non_negative_int(status.get("actual_size"))
+            actual_size = as_non_negative_int(status.get("actual_size"))
             # A runtime entry with no configured alias is a tool adapter (MarkItDown reports no
             # memory) or a drifted model. Memory is the tell: an entry holding RAM stays in the
             # snapshot under its raw runtime id, so a hand-loaded model cannot hide the footprint.
@@ -3635,6 +3631,10 @@ def edge_usage(
     """Summarize TF edge JSONL request accounting by client id."""
     config, repo_root = _load_config()
     log_path = _edge_access_log_path(repo_root, config, access_log)
+    if not log_path.is_file():
+        # A mistyped path must not look like a quiet day with zero traffic.
+        typer.echo(f"Error: access log not found: {log_path}", err=True)
+        raise typer.Exit(2)
     summary = summarize_edge_usage(log_path)
     typer.echo(f"access_log: {summary.access_log_path}")
     typer.echo(f"requests_total: {summary.requests_total}")
@@ -3691,7 +3691,7 @@ def usage_report(
     except ValueError:
         typer.echo(f"Error: invalid period {period!r}, expected YYYY-MM-DD, today, or all", err=True)
         raise typer.Exit(1)
-    if not access_log_path.exists():
+    if not access_log_path.is_file():
         # A missing or mistyped log must not look like a quiet day with zero traffic.
         typer.echo(f"Error: access log not found: {access_log_path}", err=True)
         raise typer.Exit(2)
@@ -3872,19 +3872,19 @@ def usage_check(
     statuses: Counter[str] = Counter()
     newest_record_at: datetime | None = None
     for record in records:
-        timestamp = _parse_timestamp(record.get("timestamp"))
+        timestamp = parse_timestamp(record.get("timestamp"))
         if timestamp is None:
             continue
         if newest_record_at is None or timestamp > newest_record_at:
             newest_record_at = timestamp
         if timestamp < cutoff:
             continue
-        status_code = record.get("status_code")
-        if not isinstance(status_code, int):
+        status_code = as_non_negative_int(record.get("status_code"))
+        if status_code is None:
             continue
         requests += 1
         statuses[str(status_code)] += 1
-        if is_cluster_failure(record) or status_code >= failure_floor:
+        if is_failure(record, status_floor=failure_floor):
             failures += 1
 
     failure_rate = failures / requests if requests else 0.0

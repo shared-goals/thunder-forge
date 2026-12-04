@@ -6,6 +6,19 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `edge usage` refuses a missing access log with exit `2`, like `usage report` and `usage check`, instead
+  of printing a confident zero for a mistyped path.
+- `edge usage`, `usage report` and `usage check` count a failure with one function instead of two rules
+  written three times, and the record field set, the failure rule, the status coercion and the
+  endpoint-to-node label have one implementation owner in `cluster/access_log.py`. No figure moves on a
+  log the edge writes: a cluster failure always carries the status the edge classified (502/504) plus
+  its `error_kind`, so the old `status_code >= 400` rule counted the same rows. The views part only on a
+  hand-written or re-exported record: a `500.0` status is now a counted request and a failure
+  everywhere, and a bool or a negative status is no status at all — `usage check` also leaves such
+  a row out of its ratio, while `usage report` buckets it under `unknown` and `edge usage` counts it
+  in `requests`. `latency_ms` is read through the same coercion: `10.5` is 10 ms in every view, and
+  a bool or a negative latency costs the whole row (`invalid_lines`), where `edge usage` only drops
+  the sample.
 - The usage report measures cache affinity instead of inferring it from the router's idle window: a
   turn is cold when it has no session id, opens the session, landed on a different node than the one
   that last served that session, or carries no node attribution on either side. `cache.cold_reasons`
@@ -28,6 +41,17 @@ All notable changes to this project will be documented in this file.
 - Edge access records carry `error_kind`, `stream` and `headers_sent`, so a failure Olla never answered is
   distinguishable from one it did. `--timeout` cannot be set below the Olla connect plus backend budget
   (`OLLA_CONNECT_TIMEOUT_SECONDS` + `OLLA_BACKEND_TIMEOUT_SECONDS`, 125 s by default).
+
+### Fixed
+
+- The DuckDB recipes derive the node id from `olla_endpoint` the way the code does. `^([^-]+)-omlx-`
+  could not match a node id that contains a hyphen, so `infer-03-omlx-live` and every label like it
+  disappeared from the per-node queries. The recipes also say where they part with `usage report`:
+  an unattributed row is dropped by the per-node queries and bucketed as `unknown` in the report,
+  and the recipes count every client and model while the report honours `exclude_models` and
+  `exclude_unauthenticated`.
+- A byte that is not UTF-8 in a copied access log costs one `invalid_lines` instead of failing
+  `edge usage` and the `cluster status` user enrichment with a decode error.
 
 ### Added
 

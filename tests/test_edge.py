@@ -6,6 +6,7 @@ from pathlib import Path
 import httpx
 import pytest
 
+from thunder_forge.cluster.access_log import UsageRecord, build_record
 from thunder_forge.cluster.config import (
     ClusterConfig,
     Model,
@@ -17,13 +18,11 @@ from thunder_forge.cluster.config import (
     ServiceConfig,
 )
 from thunder_forge.cluster.edge import (
-    EdgeAccessLog,
     EdgeClient,
     EdgeInspectorConfig,
     EdgeModelCatalogEntry,
     EdgeProxyConfig,
     authenticate_edge_request,
-    build_edge_access_log,
     build_edge_clients_from_env,
     build_edge_status_payload,
     classify_edge_failure,
@@ -419,7 +418,7 @@ def test_session_id_is_preserved_or_empty_without_using_api_key() -> None:
 
 
 def test_access_log_contains_accounting_fields_and_no_api_key() -> None:
-    record = build_edge_access_log(
+    record = build_record(
         request_id="req-1",
         client_id="client-a",
         sticky_id="session-123",
@@ -428,10 +427,9 @@ def test_access_log_contains_accounting_fields_and_no_api_key() -> None:
         status_code=200,
         latency_ms=42,
         olla_endpoint="infer-03-omlx-live",
-        api_key="dev-secret",
     )
 
-    assert isinstance(record, EdgeAccessLog)
+    assert isinstance(record, UsageRecord)
     payload = record.to_json_dict()
     assert "timestamp" in payload
     assert isinstance(payload["timestamp"], str)
@@ -1114,3 +1112,46 @@ def test_summarize_edge_usage_groups_requests_by_client(tmp_path) -> None:
     assert client_a.endpoints == {"infer-03-omlx-live": 1}
     assert client_a.latency_ms_p50 == 10
     assert client_a.latency_ms_p95 == 30
+
+
+def test_summarize_edge_usage_counts_a_cluster_failure_whatever_the_status(tmp_path) -> None:
+    """The writer gives a cluster failure a 502/504 and a kind; a re-exported log may carry it on a 200."""
+    log_path = tmp_path / "tf-edge-access.jsonl"
+    log_path.write_text(
+        "\n".join(
+            json.dumps(record)
+            for record in [
+                {"client_id": "client-a", "model": "agent", "status_code": 502, "error_kind": "stream_aborted"},
+                {"client_id": "client-a", "model": "agent", "status_code": 200, "error_kind": "stream_aborted"},
+                {"client_id": "client-a", "model": "agent", "status_code": 200},
+                {"client_id": "client-a", "model": "agent", "status_code": 200, "error_kind": "client_aborted"},
+            ]
+        )
+        + "\n"
+    )
+
+    summary = summarize_edge_usage(log_path)
+
+    assert summary.requests_total == 4
+    # The old rule counted the 502 row and missed the 200 one; both are one failure now.
+    assert summary.clients[0].failures == 2
+
+
+def test_summarize_edge_usage_counts_a_statusless_row_as_a_request(tmp_path) -> None:
+    """`edge usage` has no status histogram: a row without a status is a request, not a failure."""
+    log_path = tmp_path / "tf-edge-access.jsonl"
+    log_path.write_text(
+        "\n".join(
+            json.dumps(record)
+            for record in [
+                {"client_id": "client-a", "model": "agent", "latency_ms": 10},
+                {"client_id": "client-a", "model": "agent", "status_code": 200, "latency_ms": 10},
+            ]
+        )
+        + "\n"
+    )
+
+    summary = summarize_edge_usage(log_path)
+
+    assert summary.requests_total == 2
+    assert summary.clients[0].failures == 0

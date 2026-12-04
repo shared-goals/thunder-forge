@@ -2,13 +2,22 @@
 -- Required parameter: period (YYYY-MM-DD), set via:
 --   set variable period = '2026-06-02';
 -- Read it as getvariable('period'); the quotes matter, or DuckDB binds 2026-06-02 as an integer.
+-- The node id is the part of `olla_endpoint` before the first `-omlx-`, the rule the code uses.
+-- The per-node recipes leave out every row without an endpoint, and that is routine: a catalogue
+-- listing, a rejection before routing, or a request the edge answered itself is written with an empty
+-- `olla_endpoint` and bucketed as `unknown` by `usage report`. So recipes 2 and 4 sum below an
+-- unfiltered `requests.by_node` on any day with such traffic. An endpoint that carries no `-omlx-` marker is its
+-- own node in the code and no node here; only that shape needs a hand-written log.
+-- The recipes also count every client and every model, while `usage report` drops
+-- `operations.usage.exclude_models` and, when `exclude_unauthenticated` is set, the
+-- `unauthenticated` client, so a scanner hit or a MarkItDown call shows up here and not there.
 
 -- 1) requests by user
 with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        trim(regexp_extract(trim(olla_endpoint), '^(.+?)-omlx-', 1)) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -27,7 +36,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        trim(regexp_extract(trim(olla_endpoint), '^(.+?)-omlx-', 1)) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -47,7 +56,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        trim(regexp_extract(trim(olla_endpoint), '^(.+?)-omlx-', 1)) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -100,7 +109,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        trim(regexp_extract(trim(olla_endpoint), '^(.+?)-omlx-', 1)) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)
@@ -120,7 +129,7 @@ with request_rows as (
     select
         cast(timestamp as timestamp) as ts,
         client_id,
-        regexp_extract(olla_endpoint, '^([^-]+)-omlx-', 1) as node_id,
+        trim(regexp_extract(trim(olla_endpoint), '^(.+?)-omlx-', 1)) as node_id,
         model,
         cast(latency_ms as bigint) as latency_ms
     from read_json_auto('logs/tf-edge-access.jsonl', ignore_errors=true)

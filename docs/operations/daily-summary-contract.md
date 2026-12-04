@@ -40,7 +40,8 @@ Expected keys:
 
 - `timestamp`
 - `request_id`
-- `client_id` (tf user identity)
+- `client_id` (tf user identity; `unauthenticated` for a rejected key or a scanner)
+- `client_ip` (forwarded or peer address; personal data, never published in a summary)
 - `path`
 - `model`
 - `status_code`
@@ -107,7 +108,7 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
 - `requests.by_model` (`"unknown"` collects records with an empty model, such as `/v1/models`
   catalogue calls; models listed in `operations.usage.exclude_models` stay out of the breakdown)
 - `requests.by_status` (`status_code` -> count histogram; `"unknown"` when a record carries no
-  integer status)
+  non-negative numeric status — missing, a bool, a negative, or a string)
 - `requests.by_hour` (all 24 hour buckets 00-23, each bucket carries `requests`, `consumed_ms`,
   `by_model`, and `by_user` so one view answers when/what/who; hours without traffic are present
   with zeros, so a silent hour is visible)
@@ -117,8 +118,9 @@ alias appears in `loaded_models` only and leaves that count at `0` beside its me
   can parse, so the sum still matches: an undated record is outside every day)
 - `failures_total` (top level: records with `status_code >= 400`, plus any record whose `error_kind`
   is a cluster failure, so it is not the count of non-2xx rows — a stream that died after its headers
-  is recorded with the status it was given and a `stream_aborted` kind; `client_aborted` is the
-  client's own choice and is not counted)
+  is recorded with the status it was given and a `stream_aborted` kind; `client_aborted` drops the
+  kind only, so a hang-up on a 2xx answer is not counted and one on an error response is counted by
+  that status)
 - `consumed_ms.total`
 - `consumed_ms.by_user`
 - `consumed_ms.by_node`
@@ -227,9 +229,9 @@ Boundaries of the definition:
 
 ## CLI Exit Codes
 
-`usage report` and `usage report --json` exit `2` and name the resolved path when the access log
-file is absent, instead of printing `requests_total: 0` for a mistyped path or a wrong checkout.
-An invalid `--period` stays `1`.
+`usage report`, `usage report --json` and `edge usage` exit `2` and name the resolved path when the
+access log file is absent or is not a file, instead of printing `requests_total: 0` for a mistyped
+path or a wrong checkout. An invalid `--period` stays `1`.
 
 ## HTTP Contract
 

@@ -30,6 +30,12 @@ from uuid import uuid4
 
 import httpx
 
+from thunder_forge.cluster.access_log import (
+    as_non_negative_int,
+    build_record,
+    is_failure,
+    read_jsonl_records,
+)
 from thunder_forge.cluster.config import (
     OLLA_BACKEND_TIMEOUT_SECONDS,
     OLLA_CONNECT_TIMEOUT_SECONDS,
@@ -241,52 +247,6 @@ class EdgeUsageSummary:
     requests_total: int
     invalid_lines: int
     clients: list[EdgeUsageClientSummary]
-
-
-@dataclass(frozen=True)
-class EdgeAccessLog:
-    """Minimal JSONL accounting record.
-
-    Deliberately excludes API keys and request/response bodies. Prompt content is
-    private; MVP accounting only needs client/model/path/status/latency and the
-    Olla endpoint attribution header when available.
-
-    The failure fields separate what one `status_code` cannot: `stream` marks a request
-    that reached the streaming path, `headers_sent` marks a failure that came after the
-    response status and headers reached the client, and `error_kind` the vocabulary below.
-    """
-
-    timestamp: str
-    request_id: str
-    client_id: str
-    path: str
-    model: str
-    status_code: int
-    latency_ms: int
-    sticky_id: str = ""
-    client_ip: str = ""
-    olla_endpoint: str = ""
-    stream: bool = False
-    headers_sent: bool = False
-    error_kind: str = ""
-
-    def to_json_dict(self) -> dict[str, str | int | bool]:
-        payload: dict[str, str | int | bool] = {
-            "timestamp": self.timestamp,
-            "client_id": self.client_id,
-            "sticky_id": self.sticky_id,
-            "olla_endpoint": self.olla_endpoint,
-            "model": self.model,
-            "latency_ms": self.latency_ms,
-            "status_code": self.status_code,
-            "client_ip": self.client_ip,
-            "path": self.path,
-            "request_id": self.request_id,
-            "stream": self.stream,
-            "headers_sent": self.headers_sent,
-            "error_kind": self.error_kind
-        }
-        return payload
 
 
 def _bearer_token(authorization: str | None) -> str:
@@ -525,81 +485,39 @@ def _active_request_payload(config: EdgeProxyConfig) -> list[dict[str, str]]:
 
 def summarize_edge_usage(access_log_path: Path) -> EdgeUsageSummary:
     """Summarize TF edge JSONL access logs by authenticated client id."""
-    records: dict[str, dict[str, object]] = defaultdict(
-        lambda: {
-            "requests": 0,
-            "failures": 0,
-            "models": Counter(),
-            "endpoints": Counter(),
-            "latencies": [],
-        }
-    )
-    requests_total = 0
-    invalid_lines = 0
-
-    if not access_log_path.exists():
-        return EdgeUsageSummary(
-            access_log_path=str(access_log_path),
-            requests_total=0,
-            invalid_lines=0,
-            clients=[],
-        )
-
-    for line in access_log_path.read_text().splitlines():
-        if not line.strip():
-            continue
-        try:
-            payload = json.loads(line)
-        except json.JSONDecodeError:
-            invalid_lines += 1
-            continue
-        if not isinstance(payload, dict):
-            invalid_lines += 1
-            continue
+    payloads, invalid_lines = read_jsonl_records(access_log_path)
+    records: dict[str, list[dict[str, object]]] = defaultdict(list)
+    for payload in payloads:
         client_id = payload.get("client_id")
         if not isinstance(client_id, str) or not client_id:
+            # A line with no client id at all: only a hand-written log reaches this, and it is not a client row.
             invalid_lines += 1
             continue
-
-        requests_total += 1
-        record = records[client_id]
-        record["requests"] = int(record["requests"]) + 1
-
-        status_code = payload.get("status_code")
-        if isinstance(status_code, int) and status_code >= 400:
-            record["failures"] = int(record["failures"]) + 1
-
-        model = payload.get("model")
-        if isinstance(model, str) and model:
-            models = record["models"]
-            assert isinstance(models, Counter)
-            models[model] += 1
-
-        endpoint = payload.get("olla_endpoint")
-        if isinstance(endpoint, str) and endpoint:
-            endpoints = record["endpoints"]
-            assert isinstance(endpoints, Counter)
-            endpoints[endpoint] += 1
-
-        latency_ms = payload.get("latency_ms")
-        if isinstance(latency_ms, int):
-            latencies = record["latencies"]
-            assert isinstance(latencies, list)
-            latencies.append(latency_ms)
+        records[client_id].append(payload)
 
     clients = []
-    for client_id, record in sorted(records.items()):
-        latencies = record["latencies"]
-        assert isinstance(latencies, list)
-        models = record["models"]
-        endpoints = record["endpoints"]
-        assert isinstance(models, Counter)
-        assert isinstance(endpoints, Counter)
+    for client_id, client_records in sorted(records.items()):
+        models: Counter[str] = Counter()
+        endpoints: Counter[str] = Counter()
+        latencies: list[int] = []
+        failures = 0
+        for payload in client_records:
+            if is_failure(payload):
+                failures += 1
+            model = payload.get("model")
+            if isinstance(model, str) and model:
+                models[model] += 1
+            endpoint = payload.get("olla_endpoint")
+            if isinstance(endpoint, str) and endpoint:
+                endpoints[endpoint] += 1
+            latency_ms = as_non_negative_int(payload.get("latency_ms"))
+            if latency_ms is not None:
+                latencies.append(latency_ms)
         clients.append(
             EdgeUsageClientSummary(
                 client_id=client_id,
-                requests=int(record["requests"]),
-                failures=int(record["failures"]),
+                requests=len(client_records),
+                failures=failures,
                 models=dict(models.most_common()),
                 endpoints=dict(endpoints.most_common()),
                 latency_ms_p50=nearest_rank_percentile(latencies, 50),
@@ -609,7 +527,7 @@ def summarize_edge_usage(access_log_path: Path) -> EdgeUsageSummary:
 
     return EdgeUsageSummary(
         access_log_path=str(access_log_path),
-        requests_total=requests_total,
+        requests_total=sum(client.requests for client in clients),
         invalid_lines=invalid_lines,
         clients=clients,
     )
@@ -649,51 +567,6 @@ def classify_edge_failure(exc: httpx.HTTPError, *, headers_sent: bool) -> tuple[
     else:
         status_code, error_kind = 502, "upstream_error"
     return status_code, "stream_aborted" if headers_sent else error_kind
-
-
-def build_edge_access_log(
-    *,
-    request_id: str,
-    client_id: str,
-    path: str,
-    model: str,
-    status_code: int,
-    latency_ms: int,
-    client_ip: str = "",
-    sticky_id: str = "",
-    olla_endpoint: str = "",
-    stream: bool = False,
-    headers_sent: bool = False,
-    error_kind: str = "",
-    api_key: str = "",
-) -> EdgeAccessLog:
-    """Build a secret-free access/accounting log record."""
-    _ = api_key  # Accepted only so callers cannot accidentally include it in the record.
-    return EdgeAccessLog(
-        timestamp=datetime.now().astimezone().isoformat(),
-        request_id=request_id,
-        client_id=client_id,
-        sticky_id=sticky_id,
-        client_ip=client_ip,
-        path=path,
-        model=model,
-        status_code=status_code,
-        latency_ms=latency_ms,
-        olla_endpoint=olla_endpoint,
-        stream=stream,
-        headers_sent=headers_sent,
-        error_kind=error_kind,
-    )
-
-
-def derive_node_id_from_olla_endpoint(olla_endpoint: str) -> str:
-    """Derive the TF node id from a routed Olla endpoint label when possible."""
-    endpoint = olla_endpoint.strip()
-    if not endpoint:
-        return ""
-    if "-omlx-" in endpoint:
-        return endpoint.split("-omlx-", 1)[0]
-    return endpoint
 
 
 def _header_value(headers: dict[str, str], name: str) -> str | None:
@@ -1645,7 +1518,7 @@ def _record_edge_access_event(
     if config.access_log_sink is None:
         return
     latency_ms = int((time.perf_counter() - started) * 1000)
-    log_record = build_edge_access_log(
+    log_record = build_record(
         request_id=request_id,
         client_id=client_id,
         sticky_id=sticky_id,
@@ -1659,7 +1532,7 @@ def _record_edge_access_event(
         headers_sent=headers_sent,
         error_kind=error_kind,
     )
-    config.access_log_sink(json.dumps(log_record.to_json_dict(), separators=(",", ":")))
+    config.access_log_sink(log_record.to_json_line())
 
 
 def _record_edge_access(
