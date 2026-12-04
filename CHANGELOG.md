@@ -6,6 +6,13 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- The usage report measures cache affinity instead of inferring it from the router's idle window: a
+  turn is cold when it has no session id, opens the session, landed on a different node than the one
+  that last served that session, or carries no node attribution on either side. `cache.cold_reasons`
+  names the cause of every cold turn, so "is the sticky window too short?" is answered by the payload
+  rather than by a hand-written script over the raw log. `cache.ttl_seconds` is published as context,
+  not as the definition. `cold_share` is not comparable with earlier periods: it no longer counts every
+  turn after an idle gap as cold.
 - The generated Olla config now keeps a sticky session pinned for a day (`idle_ttl_seconds: 86400`, was
   `600`): an ordinary pause between turns of one conversation must not cost the session its node, and with
   it the node-local prefix cache. Tail latencies on resumed sessions are the reason: on the live cluster 74%
