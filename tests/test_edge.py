@@ -427,7 +427,6 @@ def test_access_log_contains_accounting_fields_and_no_api_key() -> None:
         status_code=200,
         latency_ms=42,
         olla_endpoint="infer-03-omlx-live",
-        api_key="dev-secret",
     )
 
     assert isinstance(record, UsageRecord)

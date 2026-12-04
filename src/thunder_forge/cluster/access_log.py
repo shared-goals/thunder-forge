@@ -86,10 +86,8 @@ def build_record(
     stream: bool = False,
     headers_sent: bool = False,
     error_kind: str = "",
-    api_key: str = "",
 ) -> UsageRecord:
     """Build a secret-free access/accounting log record."""
-    _ = api_key  # Accepted only so callers cannot accidentally include it in the record.
     return UsageRecord(
         timestamp=datetime.now().astimezone().isoformat(),
         request_id=request_id,

@@ -44,8 +44,10 @@ def test_failure_covers_an_error_status_and_a_cluster_kind() -> None:
     # A client hanging up drops the kind only: on a 2xx answer it is no failure, on an error
     # response the status still counts it.
     assert is_failure(record(200, "client_aborted")) is False
+    assert is_failure({"status_code": 200, "error_kind": None}) is False
     assert is_failure(record(502, "client_aborted")) is True
     assert is_failure(record(200)) is False
+    assert is_failure({}) is False
 
 
 def test_status_tolerance_is_the_one_the_report_already_had() -> None:
@@ -87,7 +89,3 @@ def test_a_byte_that_is_not_utf8_costs_one_line(tmp_path: Path) -> None:
     assert len(records) == 1
     assert invalid_lines == 1
 
-
-def test_a_record_with_no_status_and_no_kind_is_no_failure() -> None:
-    assert is_failure({}) is False
-    assert is_failure({"status_code": 200, "error_kind": None}) is False
