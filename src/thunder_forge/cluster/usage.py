@@ -232,18 +232,19 @@ def _request_start_key(payload: dict[str, object]) -> tuple[bool, datetime]:
     return False, timestamp - timedelta(milliseconds=latency_ms)
 
 
-def _cold_reason(session_key: str, node_id: str, previous_node: str | None) -> str | None:
+def _cold_reason(session_key: str, node_id: str, previous_node: str | None, *, first_turn: bool) -> str | None:
     """Return why a session turn cannot reuse the node's prefix cache, or None when it can.
 
     The log already records the node each turn actually landed on, so affinity is observed and not
-    inferred from the router's idle window. `previous_node` is the last node that actually served the
-    session, so it is never the residual bucket; a turn with no attribution is cold on its own.
+    inferred from the router's idle window. `first_turn` opens the session and is counted once for it;
+    `previous_node` is the last node that actually served the session, so it is never the residual
+    bucket, and its absence means the session has not been attributed yet.
     """
     if not session_key:
         return "no_session_id"
-    if previous_node is None:
+    if first_turn:
         return "first_turn"
-    if node_id == _UNKNOWN_NODE:
+    if node_id == _UNKNOWN_NODE or previous_node is None:
         return "unknown_node"
     if node_id != previous_node:
         return "node_changed"
@@ -459,6 +460,7 @@ def summarize_daily_usage(
     # The value is the last node that actually served the session: a turn with no attribution never
     # reached a node, so it cannot evict the prefix the session left somewhere else.
     last_node_by_session: dict[str, str] = {}
+    seen_sessions: set[str] = set()
     excluded_model_names = _normalize_excluded_models(excluded_models)
     selected_clients = {item.strip() for item in client_ids or [] if item and item.strip()} or None
     seen_clients: set[str] = set()
@@ -548,9 +550,18 @@ def summarize_daily_usage(
         if started_at is None:
             # No start time: the turn cannot be placed in time, so it stays outside the split.
             continue
-        reason = _cold_reason(session_key, node_id, last_node_by_session.get(session_key))
+        reason = _cold_reason(
+            session_key,
+            node_id,
+            last_node_by_session.get(session_key),
+            # Opening the session is a fact of the session, not of its attribution: an unattributed
+            # opening turn would otherwise read as first_turn on every turn until one is attributed.
+            first_turn=bool(session_key) and session_key not in seen_sessions,
+        )
         if reason:
             cold_reasons[reason] += 1
+        if session_key:
+            seen_sessions.add(session_key)
         if session_key and node_id != _UNKNOWN_NODE:
             last_node_by_session[session_key] = node_id
         cache_kind = "cold" if reason else "warm"

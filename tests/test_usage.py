@@ -753,6 +753,27 @@ def test_summarize_daily_usage_counts_an_unattributed_node_cold(tmp_path: Path) 
     assert summary.cache_cold_reasons == {"first_turn": 1, "unknown_node": 1}
 
 
+def test_summarize_daily_usage_opens_an_unattributed_session_once(tmp_path: Path) -> None:
+    access_log = _access_log(
+        tmp_path,
+        [
+            # The session opens on a turn the edge could not attribute; it is still the opening turn.
+            _turn("2026-06-02T08:00:00+00:00", endpoint=None),
+            # The session now has a history, but still nothing to compare.
+            _turn("2026-06-02T08:00:05+00:00", endpoint=None),
+            # First attributed turn: no node to compare against yet.
+            _turn("2026-06-02T08:00:10+00:00", endpoint="msm2-omlx-live"),
+            _turn("2026-06-02T08:00:15+00:00", endpoint="msm2-omlx-live"),
+        ],
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-06-02")
+
+    # `first_turn` counts sessions opened, not turns that happened to arrive before an attribution.
+    assert summary.cache_cold_reasons == {"first_turn": 1, "unknown_node": 2}
+    assert summary.cache_total.to_json_dict() == {"cold": 3, "warm": 1, "cold_share": 0.75}
+
+
 def test_summarize_daily_usage_classifies_an_out_of_order_log_in_start_order(tmp_path: Path) -> None:
     access_log = _access_log(
         tmp_path,

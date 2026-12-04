@@ -177,7 +177,9 @@ to the same node after any pause.
 
 `cache.cold_reasons` counts the reason of every cold turn: `no_session_id`, `first_turn`, `node_changed`,
 `unknown_node`. The reasons sum to `cache.total.cold`, so a share can be traced to its cause instead of
-being taken on faith.
+being taken on faith. When more than one rule holds, the reason names the earliest rule in the list
+above, and `first_turn` is counted once per session: it counts the sessions opened in the period, not
+the turns that happened to arrive before the session was ever attributed to a node.
 
 The cache is per node and never shared between nodes, so a session that keeps its affinity keeps its
 prefix warm; the metric measures affinity, not model behaviour.
