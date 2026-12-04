@@ -40,7 +40,8 @@ Expected keys:
 
 - `timestamp`
 - `request_id`
-- `client_id` (tf user identity)
+- `client_id` (tf user identity; `unauthenticated` for a rejected key or a scanner)
+- `client_ip` (forwarded or peer address; personal data, never published in a summary)
 - `path`
 - `model`
 - `status_code`

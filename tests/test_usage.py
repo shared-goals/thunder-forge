@@ -422,6 +422,29 @@ def test_summarize_daily_usage_counts_status_codes_and_failures(tmp_path: Path) 
     assert sum(summary.requests_by_status.values()) == summary.requests_total
 
 
+def test_summarize_daily_usage_reads_latency_the_way_it_reads_status(tmp_path: Path) -> None:
+    """A re-exported 10.5 ms is 10 ms; a JSON `true` is not a latency and costs the whole row."""
+    access_log = tmp_path / "tf-edge-access.jsonl"
+    access_log.write_text(
+        "\n".join(
+            json.dumps(item)
+            for item in (
+                {"timestamp": "2026-11-27T16:56:06+04:00", "client_id": "a", "model": "agent",
+                 "latency_ms": 10.5, "status_code": 200},
+                {"timestamp": "2026-11-27T16:57:06+04:00", "client_id": "a", "model": "agent",
+                 "latency_ms": True, "status_code": 200},
+            )
+        )
+        + "\n"
+    )
+
+    summary = summarize_daily_usage(access_log, period="2026-11-27")
+
+    assert summary.requests_total == 1
+    assert summary.invalid_lines == 1
+    assert summary.consumed_ms_total == 10
+
+
 def test_summarize_daily_usage_buckets_a_status_it_cannot_read_as_unknown(tmp_path: Path) -> None:
     access_log = tmp_path / "tf-edge-access.jsonl"
     access_log.write_text(

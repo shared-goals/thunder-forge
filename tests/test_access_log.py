@@ -79,7 +79,7 @@ def test_reader_counts_the_lines_that_are_not_a_record(tmp_path: Path) -> None:
 
 
 def test_absent_log_reads_as_empty_rather_than_raising(tmp_path: Path) -> None:
-    """`edge usage` prints zeros for a mistyped path; the daily report exits 2 before it reads."""
+    """The reader answers `([], 0)`; the CLI refuses a mistyped path before calling it."""
     assert read_jsonl_records(tmp_path / "absent.jsonl") == ([], 0)
 
 

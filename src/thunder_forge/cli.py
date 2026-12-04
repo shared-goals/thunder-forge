@@ -3631,6 +3631,10 @@ def edge_usage(
     """Summarize TF edge JSONL request accounting by client id."""
     config, repo_root = _load_config()
     log_path = _edge_access_log_path(repo_root, config, access_log)
+    if not log_path.exists():
+        # A mistyped path must not look like a quiet day with zero traffic.
+        typer.echo(f"Error: access log not found: {log_path}", err=True)
+        raise typer.Exit(2)
     summary = summarize_edge_usage(log_path)
     typer.echo(f"access_log: {summary.access_log_path}")
     typer.echo(f"requests_total: {summary.requests_total}")

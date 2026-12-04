@@ -58,6 +58,11 @@ def select_usage_events(log_path: Path, *, period: str | None = None) -> list[di
 
 
 def parse_timestamp(raw: object) -> datetime | None:
+    """Read a record timestamp, treating a value without an offset as local time.
+
+    `cluster/log_retention.py` reads the same field as UTC on purpose: it rewrites a log, so it must
+    not move a line across the boundary of the day it trims by.
+    """
     if not isinstance(raw, str) or not raw.strip():
         return None
     value = raw.strip()
@@ -200,8 +205,8 @@ def _latency_core(values: list[int]) -> dict[str, int]:
 def _request_start_key(payload: dict[str, object]) -> tuple[bool, datetime]:
     """Sort key placing a request at its start time; an unreadable record sorts last."""
     timestamp = parse_timestamp(payload.get("timestamp"))
-    latency_ms = payload.get("latency_ms")
-    if timestamp is None or not isinstance(latency_ms, int):
+    latency_ms = as_non_negative_int(payload.get("latency_ms"))
+    if timestamp is None or latency_ms is None:
         return True, datetime.min.replace(tzinfo=UTC)
     return False, timestamp - timedelta(milliseconds=latency_ms)
 
@@ -442,8 +447,8 @@ def summarize_daily_usage(
         client_id = client_id.strip()
         unauthenticated = client_id == _UNAUTHENTICATED_CLIENT_ID
 
-        latency_ms = payload.get("latency_ms")
-        if not isinstance(latency_ms, int):
+        latency_ms = as_non_negative_int(payload.get("latency_ms"))
+        if latency_ms is None:
             invalid_lines += 1
             continue
         if unauthenticated:

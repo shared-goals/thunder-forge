@@ -6,6 +6,8 @@ All notable changes to this project will be documented in this file.
 
 ### Changed
 
+- `edge usage` refuses a missing access log with exit `2`, like `usage report` and `usage check`, instead
+  of printing a confident zero for a mistyped path.
 - `edge usage`, `usage report` and `usage check` count a failure with one function instead of two rules
   written three times, and the record field set, the failure rule, the status coercion and the
   endpoint-to-node label have one implementation owner in `cluster/access_log.py`. No figure moves on a

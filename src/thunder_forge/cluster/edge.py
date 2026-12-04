@@ -31,6 +31,7 @@ from uuid import uuid4
 import httpx
 
 from thunder_forge.cluster.access_log import (
+    as_non_negative_int,
     build_record,
     is_failure,
     read_jsonl_records,
@@ -509,8 +510,8 @@ def summarize_edge_usage(access_log_path: Path) -> EdgeUsageSummary:
             endpoint = payload.get("olla_endpoint")
             if isinstance(endpoint, str) and endpoint:
                 endpoints[endpoint] += 1
-            latency_ms = payload.get("latency_ms")
-            if isinstance(latency_ms, int):
+            latency_ms = as_non_negative_int(payload.get("latency_ms"))
+            if latency_ms is not None:
                 latencies.append(latency_ms)
         clients.append(
             EdgeUsageClientSummary(

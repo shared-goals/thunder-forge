@@ -128,7 +128,7 @@ def read_jsonl_records(path: Path) -> tuple[list[dict[str, object]], int]:
     return records, invalid_lines
 
 
-def is_cluster_failure(record: Mapping[str, object]) -> bool:
+def _is_cluster_failure(record: Mapping[str, object]) -> bool:
     """True when the edge, not the client, failed the exchange.
 
     A failure that came after the headers keeps the status the edge classified (502 or 504) and is
@@ -148,7 +148,7 @@ def is_failure(record: Mapping[str, object], *, status_floor: int = 400) -> bool
     and a cluster failure is counted whatever the status.
     """
     status_code = as_non_negative_int(record.get("status_code"))
-    return is_cluster_failure(record) or (status_code is not None and status_code >= status_floor)
+    return _is_cluster_failure(record) or (status_code is not None and status_code >= status_floor)
 
 
 def as_non_negative_int(raw: object) -> int | None:
