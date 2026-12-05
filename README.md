@@ -277,9 +277,25 @@ make vscode shag     # VS Code chatLanguageModels.json entry
 
 Full renderer reference (placeholders vs injected keys, clipboard behavior): `docs/operations/clients.md`.
 
-## Model Selection
+## Model Strategy
 
-Use the in-repo skill at `.github/skills/thunder-forge/SKILL.md` when working on Thunder Forge operations, refactors, or model selection. Prefer SOTA HuggingFace MLX candidates, then reject anything that does not fit the 128 GB no-swap budget after weights, KV cache, MLX overhead, OS headroom, and paired-role capacity are considered.
+The serving layout is deliberately simple and stays version-agnostic:
+
+- **One large, popular, freshly quantized open-weight model serves every LLM workload** — interactive agent
+  runs, coding sessions, and Hindsight memory operations. Every LLM alias points at the same runtime model
+  id, so each node keeps exactly one hot weight set, the node-local prefix cache stays warm across roles,
+  and least-busy routing balances sessions instead of swapping weights. Today that is a Qwen3-family
+  A3B MoE with MTP; when the state of the art moves, the family changes and the layout does not.
+- **Light retrieval models serve Hindsight's recall path**: one embedding model and one reranker, a few GB
+  each, resident beside the large model on every node. Today both come from the BAAI bge family.
+- On a 128 GB node the budget arithmetic is: one ~95 GB quantized weight set plus a few GB of retrieval
+  models, leaving headroom for KV cache, transient prefill, and the OS under the GPU wired ceiling; the
+  memory guard throttles prefill before allocation can fail hard.
+
+When the family is revisited: pick a popular, fresh MLX-community quant of a strong open family, confirm it
+fits the budget above (weights + retrieval models + KV + OS under the ceiling), smoke chat and embeddings
+through the edge, and switch every node to the same runtime id so the layout stays uniform. Concrete model
+ids live only in `tfconfig.yaml` — that file, not this page, is the source of truth for what currently runs.
 
 ## Testing
 
